@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AuthModule } from '../../../auth/auth.module';
 import { AiGenerationModule } from '../../ai/generation/ai-generation.module';
 import { WorkoutAnalyticsModule } from './execution/workout-analytics.module';
 import { WorkoutExecutionModule } from './execution/workout-execution.module';
@@ -8,6 +9,7 @@ import { WorkoutsService } from './services/workouts.service';
 
 @Module({
   imports: [
+    AuthModule,
     AiGenerationModule,
     WorkoutSessionModule,
     WorkoutExecutionModule,

@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { createHash, randomUUID } from 'crypto';
+import sharp from 'sharp';
 import { getPagination } from '../../../../common/dto/pagination-query.dto';
 import { paginatedResponse } from '../../../../common/utils/api-response';
 import type { ImageFormatUrls } from '../../../../../db-schema/mongodb/schemas/user-image.schema';
@@ -204,6 +205,9 @@ export class ImagesService {
     safeType: string,
     file: Express.Multer.File,
   ) {
+    if ((file.mimetype || '').toLowerCase() === 'image/gif') {
+      return this.persistAnimatedGif(userId, safeType, file);
+    }
     const imageId = randomUUID();
     const folderPath = this.r2.buildUserImageFolder(userId, safeType, imageId);
     const optimized = await this.optimize.optimize(file.buffer);
@@ -396,6 +400,45 @@ export class ImagesService {
     if (!folderPath.startsWith(`uploads/${userId}/`)) {
       throw new BadRequestException('You can only delete your own images');
     }
+  }
+
+  /** Keep every frame. The still optimizer would flatten a GIF to one picture. */
+  private async persistAnimatedGif(
+    userId: string,
+    safeType: string,
+    file: Express.Multer.File,
+  ) {
+    const imageId = randomUUID();
+    const folderPath = this.r2.buildUserImageFolder(userId, safeType, imageId);
+    const key = `${folderPath}/animation.gif`;
+    const uploaded = await this.r2.putObject(key, file.buffer, 'image/gif');
+    const meta = await sharp(file.buffer, { animated: false, failOn: 'none' }).metadata();
+    const blurBuf = await sharp(file.buffer, { animated: false, failOn: 'none' })
+      .resize({ width: 20, withoutEnlargement: true })
+      .webp({ quality: 40 })
+      .toBuffer();
+    const frame = {
+      webp: uploaded.url,
+      jpeg: uploaded.url,
+      avif: uploaded.url,
+      width: meta.width ?? 0,
+      height: meta.height ?? 0,
+      bytes: uploaded.bytes,
+    };
+    const doc = await this.repository.create({
+      userId,
+      type: safeType,
+      originalFileName: file.originalname,
+      folderPath,
+      keys: [uploaded.key],
+      blurDataUrl: `data:image/webp;base64,${blurBuf.toString('base64')}`,
+      original: frame,
+      thumbnail: frame,
+      small: frame,
+      medium: frame,
+      large: frame,
+    });
+    return this.toApi(doc);
   }
 
   private toApi(doc: {

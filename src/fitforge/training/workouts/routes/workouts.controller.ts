@@ -6,13 +6,16 @@ import {
   Patch,
   Post,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import { Roles } from '../../../../common/decorators/roles.decorator';
 import { CurrentUser } from '../../../../common/decorators/current-user.decorator';
+import { RolesGuard } from '../../../../common/guards/roles.guard';
 import type { CurrentUserPayload } from '../../../../common/decorators/current-user.decorator';
 import { PaginationQueryDto } from '../../../../common/dto/pagination-query.dto';
 import { successResponse } from '../../../../common/utils/api-response';
@@ -104,9 +107,11 @@ export class WorkoutsController {
   }
 
   @Patch('exercises/:exerciseId')
+  @Roles('admin')
+  @UseGuards(RolesGuard)
   @ApiOperation({
     summary:
-      'Update exercise demo image/GIF URL (pass URL from POST /images type=workout)',
+      'Admin only. Replace the shared exercise demo image or GIF.',
   })
   updateExercise(
     @Param('exerciseId') exerciseId: string,

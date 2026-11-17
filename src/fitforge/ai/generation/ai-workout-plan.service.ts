@@ -15,6 +15,14 @@ const WORKOUT_GIF_BASE = 'https://cdn.algoarena.co.in/catalog/workout-gifs/v2';
 const LOCKED_MOVEMENT_GIFS: Record<string, string> = {
   'seated cable rows':
     'https://cdn.algoarena.co.in/catalog/workout-gifs/v8/seated-cable-rows.gif',
+  'dumbbell flyes':
+    'https://cdn.algoarena.co.in/catalog/workout-gifs/v9/dumbbell-flyes.gif',
+  'incline dumbbell press':
+    'https://cdn.algoarena.co.in/catalog/workout-gifs/v9/incline-dumbbell-press.gif',
+  'overhead triceps extension':
+    'https://cdn.algoarena.co.in/catalog/workout-gifs/v9/overhead-triceps-extension.gif',
+  'triceps pushdowns':
+    'https://cdn.algoarena.co.in/catalog/workout-gifs/v9/triceps-pushdowns.gif',
 };
 
 function movementGifUrl(name: string): string | null {
@@ -199,6 +207,9 @@ export class AiWorkoutPlanService {
     name: string;
     imageUrl: string | null;
   }) {
+    if (exercise.imageUrl && !exercise.imageUrl.includes('/catalog/workout-gifs/')) {
+      return exercise;
+    }
     const url = movementGifUrl(exercise.name);
     if (!url) return exercise;
     const locked = exercise.name.trim().toLowerCase() in LOCKED_MOVEMENT_GIFS;
