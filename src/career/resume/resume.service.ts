@@ -32,6 +32,8 @@ export class ResumeService {
     const contentType = 'application/pdf';
 
     // Keep previous CVs until the new object is stored, then replace them.
+    // Only resume rows / resume object keys — never profile images or other uploads.
+    const resumePrefix = `uploads/${userId}/resumes/`;
     const existingResumes = await this.prisma.resume.findMany({
       where: { userId },
       select: { id: true, fileKey: true },
@@ -62,6 +64,13 @@ export class ResumeService {
 
       await Promise.all(
         existingResumes.map(async (entry) => {
+          // Safety: only delete objects under this user's resumes/ folder.
+          if (!entry.fileKey?.startsWith(resumePrefix)) {
+            this.logger.warn(
+              `Skipped R2 delete for non-resume key on CV replace: ${entry.fileKey}`,
+            );
+            return;
+          }
           try {
             await this.r2.deleteObject(entry.fileKey);
           } catch (error) {
@@ -137,13 +146,20 @@ export class ResumeService {
       throw new NotFoundException('Resume not found');
     }
 
-    try {
-      await this.r2.deleteObject(resume.fileKey);
-    } catch (error) {
+    const resumePrefix = `uploads/${userId}/resumes/`;
+    if (resume.fileKey?.startsWith(resumePrefix)) {
+      try {
+        await this.r2.deleteObject(resume.fileKey);
+      } catch (error) {
+        this.logger.warn(
+          `Best-effort R2 delete failed for ${resume.fileKey}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    } else if (resume.fileKey) {
       this.logger.warn(
-        `Best-effort R2 delete failed for ${resume.fileKey}: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
+        `Skipped R2 delete for non-resume key on CV remove: ${resume.fileKey}`,
       );
     }
 

@@ -8,7 +8,7 @@ import {
   type ParsedResumePayload,
 } from './resume-parse.schema';
 
-const MAX_RESUME_BYTES = 10 * 1024 * 1024;
+const MAX_RESUME_BYTES = 15 * 1024 * 1024;
 
 @Injectable()
 export class ResumeParserService {
@@ -21,7 +21,7 @@ export class ResumeParserService {
       throw new BadRequestException('CV PDF file is required');
     }
     if (file.size > MAX_RESUME_BYTES) {
-      throw new BadRequestException('CV PDF must be 10MB or smaller');
+      throw new BadRequestException('CV PDF must be 15MB or smaller');
     }
 
     const mime = (file.mimetype || '').toLowerCase();

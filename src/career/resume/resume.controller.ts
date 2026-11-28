@@ -26,7 +26,7 @@ import { successResponse } from '../../common/utils/api-response';
 import { UploadResumeDto } from './dto/upload-resume.dto';
 import { ResumeService } from './resume.service';
 
-const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 
 function isPdfFile(file: { mimetype?: string; originalname?: string }) {
   const mime = (file.mimetype || '').toLowerCase();
