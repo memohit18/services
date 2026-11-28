@@ -43,7 +43,7 @@ export class ResumeController {
   @Post('upload')
   @ApiOperation({
     summary:
-      'Upload a CV PDF to object storage, persist metadata, and AI-parse skills/experience/education',
+      'Upload a CV PDF to object storage (replaces any existing CV for the user), persist metadata, and AI-parse skills/experience/education',
   })
   @ApiConsumes('multipart/form-data')
   @ApiBody({

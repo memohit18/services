@@ -31,11 +31,13 @@ export class ResumeService {
     const fileKey = `uploads/${userId}/resumes/${randomUUID()}-${safeName}`;
     const contentType = 'application/pdf';
 
-    const uploaded = await this.r2.putObject(fileKey, file.buffer, contentType);
+    // Keep previous CVs until the new object is stored, then replace them.
+    const existingResumes = await this.prisma.resume.findMany({
+      where: { userId },
+      select: { id: true, fileKey: true },
+    });
 
-    const existingCount = await this.prisma.resume.count({ where: { userId } });
-    const version = existingCount + 1;
-    const isDefault = existingCount === 0;
+    const uploaded = await this.r2.putObject(fileKey, file.buffer, contentType);
     const title = dto.title?.trim() || safeName;
 
     // Persist first so the resume exists even if AI parse fails.
@@ -45,10 +47,33 @@ export class ResumeService {
         title,
         fileUrl: uploaded.url,
         fileKey: uploaded.key,
-        version,
-        isDefault,
+        version: 1,
+        isDefault: true,
       },
     });
+
+    if (existingResumes.length > 0) {
+      await this.prisma.resume.deleteMany({
+        where: {
+          userId,
+          id: { in: existingResumes.map((entry) => entry.id) },
+        },
+      });
+
+      await Promise.all(
+        existingResumes.map(async (entry) => {
+          try {
+            await this.r2.deleteObject(entry.fileKey);
+          } catch (error) {
+            this.logger.warn(
+              `Best-effort R2 delete failed for replaced CV ${entry.fileKey}: ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            );
+          }
+        }),
+      );
+    }
 
     try {
       const text = await this.parser.extractText(file);
@@ -77,6 +102,7 @@ export class ResumeService {
       version: resume.version,
       isDefault: resume.isDefault,
       fileUrl: resume.fileUrl,
+      replaced: existingResumes.length > 0,
       parsed: {
         skills: resume.parsedSkills,
         experience: resume.parsedExperience,
