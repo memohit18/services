@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -27,6 +28,12 @@ import { ResumeService } from './resume.service';
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
+function isPdfFile(file: { mimetype?: string; originalname?: string }) {
+  const mime = (file.mimetype || '').toLowerCase();
+  const name = (file.originalname || '').toLowerCase();
+  return mime === 'application/pdf' || name.endsWith('.pdf');
+}
+
 @ApiTags('Career Resumes')
 @ApiBearerAuth()
 @Controller('career/resumes')
@@ -35,7 +42,8 @@ export class ResumeController {
 
   @Post('upload')
   @ApiOperation({
-    summary: 'Upload resume to R2, persist metadata, and AI-parse skills/experience/education',
+    summary:
+      'Upload a CV PDF to object storage, persist metadata, and AI-parse skills/experience/education',
   })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -45,9 +53,13 @@ export class ResumeController {
       properties: {
         title: {
           type: 'string',
-          example: 'Software Engineer Resume',
+          example: 'Software Engineer CV',
         },
-        file: { type: 'string', format: 'binary' },
+        file: {
+          type: 'string',
+          format: 'binary',
+          description: 'PDF only',
+        },
       },
     },
   })
@@ -55,6 +67,16 @@ export class ResumeController {
     FileInterceptor('file', {
       storage: memoryStorage(),
       limits: { fileSize: MAX_UPLOAD_BYTES },
+      fileFilter: (_req, file, callback) => {
+        if (!isPdfFile(file)) {
+          callback(
+            new BadRequestException('Only PDF CV uploads are accepted'),
+            false,
+          );
+          return;
+        }
+        callback(null, true);
+      },
     }),
   )
   upload(
@@ -64,11 +86,11 @@ export class ResumeController {
   ) {
     return this.resumeService
       .upload(user.userId, file, dto)
-      .then((data) => successResponse(data, 'Resume uploaded'));
+      .then((data) => successResponse(data, 'CV uploaded'));
   }
 
   @Get()
-  @ApiOperation({ summary: 'List resumes for current user' })
+  @ApiOperation({ summary: 'List CV/resume PDFs for current user' })
   list(@CurrentUser() user: CurrentUserPayload) {
     return this.resumeService
       .list(user.userId)
@@ -76,24 +98,24 @@ export class ResumeController {
   }
 
   @Delete(':id')
-  @ApiOperation({ summary: 'Delete a resume (R2 object + DB row)' })
+  @ApiOperation({ summary: 'Delete a CV (storage object + DB row)' })
   remove(
     @CurrentUser() user: CurrentUserPayload,
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.resumeService
       .remove(user.userId, id)
-      .then((data) => successResponse(data, 'Resume deleted'));
+      .then((data) => successResponse(data, 'CV deleted'));
   }
 
   @Patch(':id/default')
-  @ApiOperation({ summary: 'Mark a resume as the default' })
+  @ApiOperation({ summary: 'Mark a CV as the default' })
   setDefault(
     @CurrentUser() user: CurrentUserPayload,
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.resumeService
       .setDefault(user.userId, id)
-      .then((data) => successResponse(data, 'Default resume updated'));
+      .then((data) => successResponse(data, 'Default CV updated'));
   }
 }

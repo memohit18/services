@@ -8,8 +8,6 @@ import {
   type ParsedResumePayload,
 } from './resume-parse.schema';
 
-const ALLOWED_MIME_TYPES = new Set(['application/pdf', 'text/plain']);
-
 const MAX_RESUME_BYTES = 10 * 1024 * 1024;
 
 @Injectable()
@@ -20,34 +18,23 @@ export class ResumeParserService {
 
   assertSupportedFile(file: Express.Multer.File) {
     if (!file?.buffer?.length) {
-      throw new BadRequestException('Resume file is required');
+      throw new BadRequestException('CV PDF file is required');
     }
     if (file.size > MAX_RESUME_BYTES) {
-      throw new BadRequestException('Resume file must be 10MB or smaller');
+      throw new BadRequestException('CV PDF must be 10MB or smaller');
     }
 
     const mime = (file.mimetype || '').toLowerCase();
     const name = (file.originalname || '').toLowerCase();
     const isPdf = mime === 'application/pdf' || name.endsWith('.pdf');
-    const isText = mime === 'text/plain' || name.endsWith('.txt');
 
-    if (!isPdf && !isText && !ALLOWED_MIME_TYPES.has(mime)) {
-      throw new BadRequestException(
-        'Unsupported resume type. Upload a PDF or plain text file.',
-      );
+    if (!isPdf) {
+      throw new BadRequestException('Only PDF CV uploads are accepted');
     }
   }
 
   async extractText(file: Express.Multer.File): Promise<string> {
     this.assertSupportedFile(file);
-
-    const mime = (file.mimetype || '').toLowerCase();
-    const name = (file.originalname || '').toLowerCase();
-    const isText = mime === 'text/plain' || name.endsWith('.txt');
-
-    if (isText) {
-      return file.buffer.toString('utf8').trim();
-    }
 
     try {
       const parser = new PDFParse({ data: file.buffer });
@@ -60,7 +47,7 @@ export class ResumeParserService {
         }`,
       );
       throw new BadRequestException(
-        'Could not read resume PDF. Upload a text-based PDF.',
+        'Could not read CV PDF. Upload a text-based PDF.',
       );
     }
   }
@@ -68,7 +55,7 @@ export class ResumeParserService {
   async parseResumeText(resumeText: string): Promise<ParsedResumeResult> {
     if (!resumeText || resumeText.length < 40) {
       throw new BadRequestException(
-        'Resume text is too short to parse. Upload a clearer PDF or text file.',
+        'CV text is too short to parse. Upload a clearer PDF.',
       );
     }
 

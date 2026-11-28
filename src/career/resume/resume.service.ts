@@ -23,12 +23,13 @@ export class ResumeService {
   async upload(userId: string, file: Express.Multer.File, dto: UploadResumeDto) {
     this.parser.assertSupportedFile(file);
 
-    const safeName = (file.originalname || 'resume.pdf').replace(
-      /[^a-zA-Z0-9._-]/g,
-      '_',
-    );
+    const originalName = file.originalname || 'cv.pdf';
+    const withPdfExt = originalName.toLowerCase().endsWith('.pdf')
+      ? originalName
+      : `${originalName}.pdf`;
+    const safeName = withPdfExt.replace(/[^a-zA-Z0-9._-]/g, '_');
     const fileKey = `uploads/${userId}/resumes/${randomUUID()}-${safeName}`;
-    const contentType = file.mimetype || 'application/pdf';
+    const contentType = 'application/pdf';
 
     const uploaded = await this.r2.putObject(fileKey, file.buffer, contentType);
 
