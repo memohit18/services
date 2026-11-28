@@ -14,6 +14,7 @@ import { RoadmapsModule } from './roadmaps/roadmaps.module';
 import { FitforgeModule } from './fitforge/fitforge.module';
 import { CareerModule } from './career/career.module';
 import { DesignModule } from './design/design.module';
+import { PermissionsModule } from './permissions/permissions.module';
 import configuration from './config/configuration';
 
 @Module({
@@ -36,6 +37,7 @@ import configuration from './config/configuration';
     RoadmapsModule,
     CareerModule,
     DesignModule,
+    PermissionsModule,
     FitforgeModule,
   ],
 })
