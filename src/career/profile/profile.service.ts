@@ -33,9 +33,9 @@ export class CareerProfileService {
         expectedMinCtc: dto.expectedMinCtc,
         expectedMaxCtc: dto.expectedMaxCtc,
         noticePeriod: dto.noticePeriod,
-        linkedinUrl: dto.linkedinUrl,
-        githubUrl: dto.githubUrl,
-        portfolioUrl: dto.portfolioUrl,
+        linkedinUrl: dto.linkedinUrl ?? null,
+        githubUrl: dto.githubUrl ?? null,
+        portfolioUrl: dto.portfolioUrl ?? null,
         summary: dto.summary,
         isActive: dto.isActive ?? true,
       },
@@ -87,10 +87,14 @@ export class CareerProfileService {
         ...(dto.noticePeriod !== undefined && {
           noticePeriod: dto.noticePeriod,
         }),
-        ...(dto.linkedinUrl !== undefined && { linkedinUrl: dto.linkedinUrl }),
-        ...(dto.githubUrl !== undefined && { githubUrl: dto.githubUrl }),
+        ...(dto.linkedinUrl !== undefined && {
+          linkedinUrl: dto.linkedinUrl ?? null,
+        }),
+        ...(dto.githubUrl !== undefined && {
+          githubUrl: dto.githubUrl ?? null,
+        }),
         ...(dto.portfolioUrl !== undefined && {
-          portfolioUrl: dto.portfolioUrl,
+          portfolioUrl: dto.portfolioUrl ?? null,
         }),
         ...(dto.summary !== undefined && { summary: dto.summary }),
         ...(dto.isActive !== undefined && { isActive: dto.isActive }),

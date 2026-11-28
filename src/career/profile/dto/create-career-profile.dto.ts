@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
   IsNumber,
@@ -9,7 +9,15 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
 } from 'class-validator';
+
+/** Treat blank strings as omitted so optional URL fields are not required. */
+function emptyToUndefined({ value }: { value: unknown }) {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value === 'string' && value.trim() === '') return undefined;
+  return typeof value === 'string' ? value.trim() : value;
+}
 
 export class CreateCareerProfileDto {
   @ApiPropertyOptional({ example: 'Acme Corp' })
@@ -61,17 +69,26 @@ export class CreateCareerProfileDto {
   noticePeriod?: number;
 
   @ApiPropertyOptional({ example: 'https://linkedin.com/in/example' })
+  @Transform(emptyToUndefined)
   @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsUrl({ require_protocol: true })
   linkedinUrl?: string;
 
   @ApiPropertyOptional({ example: 'https://github.com/example' })
+  @Transform(emptyToUndefined)
   @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsUrl({ require_protocol: true })
   githubUrl?: string;
 
-  @ApiPropertyOptional({ example: 'https://example.dev' })
+  @ApiPropertyOptional({
+    example: 'https://example.dev',
+    description: 'Optional. Omit or leave blank if you do not have a portfolio.',
+  })
+  @Transform(emptyToUndefined)
   @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsUrl({ require_protocol: true })
   portfolioUrl?: string;
 
