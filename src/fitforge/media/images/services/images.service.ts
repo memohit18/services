@@ -16,6 +16,7 @@ import {
   RedisService,
 } from '../../../infrastructure/redis/redis.service';
 import { R2StorageService } from '../../uploads/services/r2-storage.service';
+import { UploadsService } from '../../uploads/services/uploads.service';
 import { ListImagesQueryDto } from '../dto/upload-image.dto';
 import { UserImageRepository } from '../repositories/user-image.repository';
 import {
@@ -23,17 +24,7 @@ import {
   ImageOptimizeService,
   type OptimizedSizeName,
 } from './image-optimize.service';
-
-const ALLOWED_MIME = new Set([
-  'image/jpeg',
-  'image/jpg',
-  'image/png',
-  'image/webp',
-  'image/avif',
-  'image/gif',
-  'image/heic',
-  'image/heif',
-]);
+import { assertSafeImageUpload } from '../utils/assert-safe-image';
 
 const LOCK_PREFIX = 'lock:';
 const DEDUPE_POLL_MS = 250;
@@ -70,7 +61,58 @@ export class ImagesService {
     private readonly r2: R2StorageService,
     private readonly repository: UserImageRepository,
     private readonly redis: RedisService,
+    private readonly uploads: UploadsService,
   ) {}
+
+  /**
+   * Ingest a completed chunked R2 upload (staging key) into optimized variants.
+   * Folder-path delete APIs remain unchanged and independent.
+   */
+  async ingestFromChunkedUpload(
+    userId: string,
+    params: { uploadId: string; type: string; idempotencyKey?: string },
+  ) {
+    const pending = await this.uploads.consumeCompletedUpload(
+      userId,
+      params.uploadId,
+    );
+    if (pending.purpose && pending.purpose !== 'image') {
+      throw new BadRequestException(
+        'This upload was not created for image ingest',
+      );
+    }
+    if (!pending.key.startsWith(`uploads/${userId}/staging/`)) {
+      throw new BadRequestException('Invalid staging object for image ingest');
+    }
+
+    const buffer = await this.r2.getObjectBuffer(pending.key);
+    const file = {
+      buffer,
+      mimetype: pending.mimeType,
+      originalname: pending.fileName,
+      size: buffer.length,
+    } as Express.Multer.File;
+
+    try {
+      const result = await this.upload(
+        userId,
+        params.type,
+        file,
+        params.idempotencyKey,
+      );
+      return result;
+    } finally {
+      try {
+        await this.r2.deleteObject(pending.key);
+      } catch (error) {
+        this.logger.warn(
+          `Best-effort staging delete failed for ${pending.key}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+  }
 
   async upload(
     userId: string,
@@ -81,17 +123,26 @@ export class ImagesService {
     if (!file?.buffer?.length) {
       throw new BadRequestException('Image file is required (field name: file)');
     }
-    if (file.mimetype && !ALLOWED_MIME.has(file.mimetype.toLowerCase())) {
+    const verified = await assertSafeImageUpload(file);
+
+    const safeType = type
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '')
+      .slice(0, 32);
+    if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(safeType)) {
       throw new BadRequestException(
-        `Unsupported content type: ${file.mimetype}. Use jpeg, png, webp, avif, gif, or heic.`,
+        'type must start with a letter/number and use only a-z, 0-9, _ or -',
       );
     }
 
-    const safeType = type.replace(/[^a-zA-Z0-9._-]/g, '_').toLowerCase();
+    // Use sanitized name for hashing / storage metadata (blocks path tricks).
+    file.originalname = verified.originalFileName;
+
     const contentHash = createHash('sha256').update(file.buffer).digest('hex');
     const fingerprint =
-      idempotencyKey?.trim() ||
-      `${safeType}:${contentHash}:${file.originalname || 'file'}`;
+      idempotencyKey?.trim().slice(0, 128) ||
+      `${safeType}:${contentHash}:${verified.originalFileName}`;
     const dedupeKey = FitForgeCacheKeys.imageUploadDedupe(userId, fingerprint);
 
     const existingInFlight = this.inFlight.get(dedupeKey);

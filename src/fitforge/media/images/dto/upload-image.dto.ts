@@ -4,6 +4,7 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  IsUUID,
   Matches,
   Max,
   MaxLength,
@@ -18,9 +19,30 @@ export class UploadImageDto {
   })
   @IsString()
   @MinLength(1)
-  @MaxLength(64)
-  @Matches(/^[a-zA-Z0-9._-]+$/, {
-    message: 'type may only contain letters, numbers, dots, underscores, dashes',
+  @MaxLength(32)
+  @Matches(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/, {
+    message:
+      'type must start with a letter/number and use only letters, numbers, underscores, dashes',
+  })
+  type!: string;
+}
+
+/** After client finishes POST /uploads/chunked/* with purpose=image. */
+export class IngestImageFromUploadDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  uploadId!: string;
+
+  @ApiProperty({
+    example: 'profile',
+    description: 'Free-form image type (food, profile, progress, grocery, …)',
+  })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(32)
+  @Matches(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/, {
+    message:
+      'type must start with a letter/number and use only letters, numbers, underscores, dashes',
   })
   type!: string;
 }

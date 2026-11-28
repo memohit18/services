@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   Logger,
   NotFoundException,
@@ -7,6 +8,7 @@ import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { R2StorageService } from '../../fitforge/media/uploads/services/r2-storage.service';
+import { UploadsService } from '../../fitforge/media/uploads/services/uploads.service';
 import { UploadResumeDto } from './dto/upload-resume.dto';
 import { ResumeParserService } from './parser.service';
 
@@ -18,6 +20,7 @@ export class ResumeService {
     private readonly prisma: PrismaService,
     private readonly r2: R2StorageService,
     private readonly parser: ResumeParserService,
+    private readonly uploads: UploadsService,
   ) {}
 
   async upload(userId: string, file: Express.Multer.File, dto: UploadResumeDto) {
@@ -33,22 +36,79 @@ export class ResumeService {
 
     // Keep previous CVs until the new object is stored, then replace them.
     // Only resume rows / resume object keys — never profile images or other uploads.
+    const uploaded = await this.r2.putObject(fileKey, file.buffer, contentType);
+    return this.persistResumeAfterStorage({
+      userId,
+      title: dto.title?.trim() || safeName,
+      fileUrl: uploaded.url,
+      fileKey: uploaded.key,
+      file,
+    });
+  }
+
+  /**
+   * Prefer this path: client chunked-uploads PDF to R2, then we ingest + parse.
+   */
+  async ingestFromChunkedUpload(
+    userId: string,
+    params: { uploadId: string; title?: string },
+  ) {
+    const pending = await this.uploads.consumeCompletedUpload(
+      userId,
+      params.uploadId,
+    );
+    if (pending.purpose && pending.purpose !== 'resume') {
+      throw new BadRequestException(
+        'This upload was not created for resume ingest',
+      );
+    }
+    const resumePrefix = `uploads/${userId}/resumes/`;
+    if (!pending.key.startsWith(resumePrefix)) {
+      throw new BadRequestException('Invalid resume object key');
+    }
+    if (pending.mimeType !== 'application/pdf') {
+      throw new BadRequestException('Resume must be a PDF');
+    }
+
+    const buffer = await this.r2.getObjectBuffer(pending.key);
+    const file = {
+      buffer,
+      mimetype: 'application/pdf',
+      originalname: pending.fileName,
+      size: buffer.length,
+    } as Express.Multer.File;
+    this.parser.assertSupportedFile(file);
+
+    return this.persistResumeAfterStorage({
+      userId,
+      title: params.title?.trim() || pending.fileName,
+      fileUrl: pending.fileUrl,
+      fileKey: pending.key,
+      file,
+    });
+  }
+
+  private async persistResumeAfterStorage(params: {
+    userId: string;
+    title: string;
+    fileUrl: string;
+    fileKey: string;
+    file: Express.Multer.File;
+  }) {
+    const { userId, title, fileUrl, fileKey, file } = params;
     const resumePrefix = `uploads/${userId}/resumes/`;
     const existingResumes = await this.prisma.resume.findMany({
       where: { userId },
       select: { id: true, fileKey: true },
     });
 
-    const uploaded = await this.r2.putObject(fileKey, file.buffer, contentType);
-    const title = dto.title?.trim() || safeName;
-
     // Persist first so the resume exists even if AI parse fails.
     let resume = await this.prisma.resume.create({
       data: {
         userId,
         title,
-        fileUrl: uploaded.url,
-        fileKey: uploaded.key,
+        fileUrl,
+        fileKey,
         version: 1,
         isDefault: true,
       },

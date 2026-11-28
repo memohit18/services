@@ -1,13 +1,24 @@
 import {
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
+  CreateMultipartUploadCommand,
   DeleteObjectCommand,
   DeleteObjectsCommand,
+  GetObjectCommand,
   PutObjectCommand,
   S3Client,
+  UploadPartCommand,
 } from '@aws-sdk/client-s3';
+import { Upload } from '@aws-sdk/lib-storage';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'crypto';
+import { Readable } from 'stream';
+
+/** Prefer multipart for anything at/above S3's minimum part size. */
+export const R2_MULTIPART_PART_SIZE = 5 * 1024 * 1024;
+export const R2_SERVER_CHUNK_THRESHOLD = 5 * 1024 * 1024;
 
 @Injectable()
 export class R2StorageService {
@@ -41,10 +52,21 @@ export class R2StorageService {
     return this.publicUrl;
   }
 
-  /** Legacy single-file key for progress photo presign flow. */
+  /** Legacy single-file key for progress photo / general uploads. */
   buildObjectKey(userId: string, fileName: string) {
     const safeName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
     return `uploads/${userId}/${randomUUID()}-${safeName}`;
+  }
+
+  /** Staging key for chunked uploads pending product ingest (images/resumes). */
+  buildStagingKey(userId: string, fileName: string) {
+    const safeName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
+    return `uploads/${userId}/staging/${randomUUID()}-${safeName}`;
+  }
+
+  buildResumeKey(userId: string, fileName: string) {
+    const safeName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
+    return `uploads/${userId}/resumes/${randomUUID()}-${safeName}`;
   }
 
   /**
@@ -72,22 +94,140 @@ export class R2StorageService {
     return { uploadUrl, fileUrl, expiresIn };
   }
 
-  async putObject(key: string, body: Buffer, contentType: string) {
+  async createMultipartUpload(key: string, contentType: string) {
     this.ensureConfigured();
-    await this.client!.send(
-      new PutObjectCommand({
+    const result = await this.client!.send(
+      new CreateMultipartUploadCommand({
         Bucket: this.bucket,
         Key: key,
-        Body: body,
         ContentType: contentType,
         CacheControl: 'public, max-age=31536000, immutable',
+      }),
+    );
+    if (!result.UploadId) {
+      throw new ServiceUnavailableException('Failed to start multipart upload');
+    }
+    return {
+      key,
+      uploadId: result.UploadId,
+      fileUrl: this.publicUrlForKey(key),
+    };
+  }
+
+  async createPresignedUploadPart(
+    key: string,
+    uploadId: string,
+    partNumber: number,
+    expiresIn = 900,
+  ) {
+    this.ensureConfigured();
+    const command = new UploadPartCommand({
+      Bucket: this.bucket,
+      Key: key,
+      UploadId: uploadId,
+      PartNumber: partNumber,
+    });
+    const uploadUrl = await getSignedUrl(this.client!, command, { expiresIn });
+    return { uploadUrl, partNumber, expiresIn };
+  }
+
+  async completeMultipartUpload(
+    key: string,
+    uploadId: string,
+    parts: Array<{ partNumber: number; etag: string }>,
+  ) {
+    this.ensureConfigured();
+    const sorted = [...parts].sort((a, b) => a.partNumber - b.partNumber);
+    await this.client!.send(
+      new CompleteMultipartUploadCommand({
+        Bucket: this.bucket,
+        Key: key,
+        UploadId: uploadId,
+        MultipartUpload: {
+          Parts: sorted.map((part) => ({
+            ETag: part.etag,
+            PartNumber: part.partNumber,
+          })),
+        },
       }),
     );
     return {
       key,
       url: this.publicUrlForKey(key),
+    };
+  }
+
+  async abortMultipartUpload(key: string, uploadId: string) {
+    this.ensureConfigured();
+    await this.client!.send(
+      new AbortMultipartUploadCommand({
+        Bucket: this.bucket,
+        Key: key,
+        UploadId: uploadId,
+      }),
+    );
+  }
+
+  /**
+   * Server-side put. Large buffers use multipart (`@aws-sdk/lib-storage`)
+   * so Nest→R2 stays reliable on slower links too.
+   */
+  async putObject(key: string, body: Buffer, contentType: string) {
+    this.ensureConfigured();
+
+    if (body.length >= R2_SERVER_CHUNK_THRESHOLD) {
+      const upload = new Upload({
+        client: this.client!,
+        params: {
+          Bucket: this.bucket,
+          Key: key,
+          Body: body,
+          ContentType: contentType,
+          CacheControl: 'public, max-age=31536000, immutable',
+        },
+        partSize: R2_MULTIPART_PART_SIZE,
+        queueSize: 4,
+        leavePartsOnError: false,
+      });
+      await upload.done();
+    } else {
+      await this.client!.send(
+        new PutObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+          Body: body,
+          ContentType: contentType,
+          CacheControl: 'public, max-age=31536000, immutable',
+        }),
+      );
+    }
+
+    return {
+      key,
+      url: this.publicUrlForKey(key),
       bytes: body.length,
     };
+  }
+
+  async getObjectBuffer(key: string): Promise<Buffer> {
+    this.ensureConfigured();
+    const result = await this.client!.send(
+      new GetObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+      }),
+    );
+    const body = result.Body;
+    if (!body) {
+      throw new ServiceUnavailableException(`Empty object for key ${key}`);
+    }
+    if (Buffer.isBuffer(body)) {
+      return body;
+    }
+    if (body instanceof Uint8Array) {
+      return Buffer.from(body);
+    }
+    return this.streamToBuffer(body as Readable);
   }
 
   async deleteObject(key: string) {
@@ -115,6 +255,14 @@ export class R2StorageService {
         }),
       );
     }
+  }
+
+  private async streamToBuffer(stream: Readable): Promise<Buffer> {
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    return Buffer.concat(chunks);
   }
 
   private ensureConfigured() {

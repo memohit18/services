@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -27,10 +28,12 @@ import type { CurrentUserPayload } from '../../../../common/decorators/current-u
 import { successResponse } from '../../../../common/utils/api-response';
 import {
   DeleteImageByPathDto,
+  IngestImageFromUploadDto,
   ListImagesQueryDto,
   UploadImageDto,
 } from '../dto/upload-image.dto';
 import { ImagesService } from '../services/images.service';
+import { isAllowedImageMime } from '../utils/assert-safe-image';
 
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 
@@ -70,7 +73,33 @@ export class ImagesController {
   @UseInterceptors(
     FileInterceptor('file', {
       storage: memoryStorage(),
-      limits: { fileSize: MAX_UPLOAD_BYTES },
+      limits: {
+        fileSize: MAX_UPLOAD_BYTES,
+        files: 1,
+        fields: 8,
+        fieldNameSize: 64,
+        fieldSize: 1024,
+      },
+      fileFilter: (_req, file, callback) => {
+        if (!isAllowedImageMime(file.mimetype)) {
+          callback(
+            new BadRequestException(
+              'Only image uploads are accepted (no SVG/HTML).',
+            ),
+            false,
+          );
+          return;
+        }
+        const name = (file.originalname || '').toLowerCase();
+        if (name.endsWith('.svg') || name.endsWith('.html') || name.endsWith('.htm')) {
+          callback(
+            new BadRequestException('SVG/HTML uploads are not allowed'),
+            false,
+          );
+          return;
+        }
+        callback(null, true);
+      },
     }),
   )
   upload(
@@ -85,6 +114,32 @@ export class ImagesController {
         successResponse(
           data,
           data.deduped ? 'Image already uploaded' : 'Image uploaded',
+        ),
+      );
+  }
+
+  @Post('ingest')
+  @ApiOperation({
+    summary:
+      'Ingest a completed chunked R2 upload (purpose=image) into optimized variants',
+    description:
+      'Use after POST /uploads/chunked/complete. Independent of DELETE /images/by-path.',
+  })
+  ingest(
+    @CurrentUser() user: CurrentUserPayload,
+    @Body() dto: IngestImageFromUploadDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
+    return this.imagesService
+      .ingestFromChunkedUpload(user.userId, {
+        uploadId: dto.uploadId,
+        type: dto.type,
+        idempotencyKey,
+      })
+      .then((data) =>
+        successResponse(
+          data,
+          data.deduped ? 'Image already uploaded' : 'Image ingested',
         ),
       );
   }

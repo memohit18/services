@@ -23,6 +23,7 @@ import { memoryStorage } from 'multer';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import type { CurrentUserPayload } from '../../common/decorators/current-user.decorator';
 import { successResponse } from '../../common/utils/api-response';
+import { IngestResumeFromUploadDto } from './dto/ingest-resume.dto';
 import { UploadResumeDto } from './dto/upload-resume.dto';
 import { ResumeService } from './resume.service';
 
@@ -86,6 +87,23 @@ export class ResumeController {
   ) {
     return this.resumeService
       .upload(user.userId, file, dto)
+      .then((data) => successResponse(data, 'CV uploaded'));
+  }
+
+  @Post('ingest')
+  @ApiOperation({
+    summary:
+      'Ingest a completed chunked R2 PDF upload (purpose=resume) and parse it',
+  })
+  ingest(
+    @CurrentUser() user: CurrentUserPayload,
+    @Body() dto: IngestResumeFromUploadDto,
+  ) {
+    return this.resumeService
+      .ingestFromChunkedUpload(user.userId, {
+        uploadId: dto.uploadId,
+        title: dto.title,
+      })
       .then((data) => successResponse(data, 'CV uploaded'));
   }
 
