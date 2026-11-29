@@ -29,6 +29,17 @@ export class PermissionsController {
       .then((data) => successResponse(data));
   }
 
+  @Get('me')
+  @ApiOperation({
+    summary:
+      'Get the current user permission record (workspace layout + theme prefs)',
+  })
+  getMine(@CurrentUser() user: CurrentUserPayload) {
+    return this.permissionsService
+      .getMine(user.userId)
+      .then((data) => successResponse(data));
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Get a permission record by id' })
   getById(@Param('id', ParseUUIDPipe) id: string) {
@@ -40,7 +51,7 @@ export class PermissionsController {
   @Post()
   @ApiOperation({
     summary:
-      'Create a permission record for a user (optional userId; defaults to current user)',
+      'Upsert permission record for a user (defaults to current user). Stores workspace layout + theme as permission entries.',
   })
   create(
     @CurrentUser() user: CurrentUserPayload,
@@ -48,7 +59,7 @@ export class PermissionsController {
   ) {
     return this.permissionsService
       .create(user.userId, dto)
-      .then((data) => successResponse(data, 'Permission record created'));
+      .then((data) => successResponse(data, 'Permission record saved'));
   }
 
   @Patch(':id')

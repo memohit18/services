@@ -19,7 +19,13 @@ export class CreatePermissionDto {
 
   @ApiProperty({
     type: [PermissionEntryDto],
-    example: [{ name: 'design', permission: true }],
+    description:
+      'Preference entries. Workspace/theme use string values, e.g. colorTheme, sidebarMode, contentAlignment.',
+    example: [
+      { name: 'colorTheme', permission: 'studio' },
+      { name: 'sidebarMode', permission: 'dynamic' },
+      { name: 'contentAlignment', permission: 'full' },
+    ],
   })
   @IsArray()
   @ArrayMinSize(0)

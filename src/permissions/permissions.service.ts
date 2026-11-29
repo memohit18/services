@@ -1,8 +1,4 @@
-import {
-  ConflictException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { CreatePermissionDto } from './dto/create-permission.dto';
 import { UpdatePermissionDto } from './dto/update-permission.dto';
 import {
@@ -20,6 +16,11 @@ export class PermissionsService {
     return rows.map(toUserPermissionView);
   }
 
+  async getMine(userId: string) {
+    const row = await this.permissions.findByUserId(userId);
+    return row ? toUserPermissionView(row) : null;
+  }
+
   async getById(id: string) {
     const row = await this.permissions.findById(id);
     if (!row) {
@@ -28,18 +29,23 @@ export class PermissionsService {
     return toUserPermissionView(row);
   }
 
+  /**
+   * Upsert the caller's (or optional target) permission record.
+   * POST is the primary write path for workspace layout + theme prefs.
+   */
   async create(actorUserId: string, dto: CreatePermissionDto) {
     const targetUserId = dto.userId?.trim() || actorUserId;
     const existing = await this.permissions.findByUserId(targetUserId);
+    const permissions = toPermissionsJson(dto.permissions ?? []);
+
     if (existing) {
-      throw new ConflictException(
-        'Permission record already exists for this user. Use PATCH to update.',
-      );
+      const row = await this.permissions.update(existing.id, { permissions });
+      return toUserPermissionView(row);
     }
 
     const row = await this.permissions.create({
       userId: targetUserId,
-      permissions: toPermissionsJson(dto.permissions ?? []),
+      permissions,
     });
 
     return toUserPermissionView(row);
