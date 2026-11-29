@@ -97,9 +97,10 @@ export class UploadsService {
   }
 
   /**
-   * Single entry-point for client uploads: small files → one presigned PUT,
-   * larger files → R2 multipart with parallel part URLs.
-   * Independent of image folder-path delete APIs.
+   * Single entry-point for client uploads: small files → one proxied PUT,
+   * larger files → R2 multipart with parallel proxied parts.
+   * Bytes go browser → API → R2 (same-origin) so Cloudflare bucket CORS
+   * is not required. Independent of image folder-path delete APIs.
    */
   async initChunked(userId: string, dto: InitChunkedUploadDto) {
     if (dto.size > MAX_UPLOAD_BYTES) {
@@ -116,7 +117,6 @@ export class UploadsService {
     const fileUrl = this.r2.publicUrlForKey(key);
 
     if (dto.size < R2_MULTIPART_PART_SIZE) {
-      const presigned = await this.r2.createPresignedUpload(key, contentType);
       const pending: PendingUpload = {
         userId,
         key,
@@ -142,10 +142,9 @@ export class UploadsService {
         key,
         fileUrl,
         mode: 'single' as const,
+        transport: 'proxy' as const,
         partSize: dto.size,
         partCount: 1,
-        uploadUrl: presigned.uploadUrl,
-        expiresIn: presigned.expiresIn,
       };
     }
 
@@ -177,9 +176,63 @@ export class UploadsService {
       key,
       fileUrl,
       mode: 'multipart' as const,
+      transport: 'proxy' as const,
       multipartUploadId: multipart.uploadId,
       partSize: R2_MULTIPART_PART_SIZE,
       partCount,
+    };
+  }
+
+  /**
+   * Receive a file or multipart part from the browser and write it to R2
+   * with server credentials (avoids cross-origin PUT to Cloudflare).
+   */
+  async proxyChunk(
+    userId: string,
+    uploadId: string,
+    partNumber: number,
+    file: { buffer: Buffer; size: number; mimetype?: string },
+  ) {
+    if (!file?.buffer?.length) {
+      throw new BadRequestException('Empty upload chunk');
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      throw new BadRequestException('File must be 15MB or smaller');
+    }
+
+    const pending = await this.requirePending(userId, uploadId);
+    if (
+      pending.partCount &&
+      (partNumber < 1 || partNumber > pending.partCount)
+    ) {
+      throw new BadRequestException('Invalid part number');
+    }
+
+    if (pending.mode === 'single') {
+      if (partNumber !== 1) {
+        throw new BadRequestException('Single uploads only accept part 1');
+      }
+      if (file.size !== pending.size) {
+        throw new BadRequestException('Uploaded size does not match init');
+      }
+      await this.r2.putObject(pending.key, file.buffer, pending.mimeType);
+      return { partNumber: 1, etag: '"single"', bytes: file.size };
+    }
+
+    if (!pending.multipartUploadId) {
+      throw new BadRequestException('Multipart session is missing');
+    }
+
+    const uploaded = await this.r2.uploadPart(
+      pending.key,
+      pending.multipartUploadId,
+      partNumber,
+      file.buffer,
+    );
+    return {
+      partNumber: uploaded.partNumber,
+      etag: uploaded.etag,
+      bytes: file.size,
     };
   }
 
@@ -187,7 +240,7 @@ export class UploadsService {
     const pending = await this.requirePending(userId, dto.uploadId);
     if (pending.mode === 'single') {
       throw new BadRequestException(
-        'This upload uses a single PUT URL from init, not part URLs',
+        'This upload uses the proxy endpoint, not part URLs',
       );
     }
     if (!pending.multipartUploadId) {

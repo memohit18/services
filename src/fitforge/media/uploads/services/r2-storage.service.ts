@@ -4,14 +4,21 @@ import {
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
   DeleteObjectsCommand,
+  GetBucketCorsCommand,
   GetObjectCommand,
+  PutBucketCorsCommand,
   PutObjectCommand,
   S3Client,
   UploadPartCommand,
 } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleInit,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'crypto';
 import { Readable } from 'stream';
@@ -20,11 +27,19 @@ import { Readable } from 'stream';
 export const R2_MULTIPART_PART_SIZE = 5 * 1024 * 1024;
 export const R2_SERVER_CHUNK_THRESHOLD = 5 * 1024 * 1024;
 
+/** Default browser origins for direct R2 PUT (presigned) uploads. */
+export const R2_DEFAULT_CORS_ORIGINS = [
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+];
+
 @Injectable()
-export class R2StorageService {
+export class R2StorageService implements OnModuleInit {
+  private readonly logger = new Logger(R2StorageService.name);
   private client: S3Client | null = null;
   private bucket = '';
   private publicUrl = '';
+  private corsOrigins: string[] = [...R2_DEFAULT_CORS_ORIGINS];
 
   constructor(private readonly configService: ConfigService) {
     const accountId = this.configService.get<string>('r2.accountId');
@@ -34,6 +49,9 @@ export class R2StorageService {
     this.publicUrl = (
       this.configService.get<string>('r2.publicUrl') ?? ''
     ).replace(/\/$/, '');
+    this.corsOrigins = this.parseCorsOrigins(
+      this.configService.get<string>('r2.corsOrigins'),
+    );
 
     if (accountId && accessKeyId && secretAccessKey && this.bucket) {
       this.client = new S3Client({
@@ -44,8 +62,80 @@ export class R2StorageService {
     }
   }
 
+  async onModuleInit() {
+    if (!this.client) return;
+    try {
+      await this.ensureBucketCors();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `Could not apply R2 bucket CORS (browser uploads may fail): ${message}`,
+      );
+    }
+  }
+
   isConfigured(): boolean {
     return this.client !== null;
+  }
+
+  /**
+   * Browser → R2 presigned PUT requires bucket CORS with exact origins.
+   * R2 does not reliably accept AllowedOrigins: ["*"] with Content-Type.
+   */
+  async ensureBucketCors(origins = this.corsOrigins) {
+    this.ensureConfigured();
+    const allowedOrigins =
+      origins.length > 0 ? origins : [...R2_DEFAULT_CORS_ORIGINS];
+
+    await this.client!.send(
+      new PutBucketCorsCommand({
+        Bucket: this.bucket,
+        CORSConfiguration: {
+          CORSRules: [
+            {
+              AllowedOrigins: allowedOrigins,
+              AllowedMethods: ['GET', 'PUT', 'HEAD', 'POST', 'DELETE'],
+              AllowedHeaders: [
+                'Content-Type',
+                'Content-Length',
+                'x-amz-content-sha256',
+                'x-amz-checksum-crc32',
+                'x-amz-sdk-checksum-algorithm',
+                'x-amz-date',
+                'Authorization',
+              ],
+              ExposeHeaders: ['ETag', 'Content-Length', 'x-amz-request-id'],
+              MaxAgeSeconds: 3600,
+            },
+          ],
+        },
+      }),
+    );
+
+    this.logger.log(
+      `R2 CORS applied for bucket "${this.bucket}" origins=[${allowedOrigins.join(', ')}]`,
+    );
+    return { bucket: this.bucket, origins: allowedOrigins };
+  }
+
+  async getBucketCors() {
+    this.ensureConfigured();
+    const result = await this.client!.send(
+      new GetBucketCorsCommand({ Bucket: this.bucket }),
+    );
+    return result.CORSRules ?? [];
+  }
+
+  private parseCorsOrigins(raw?: string | null): string[] {
+    const fromEnv = (raw ?? '')
+      .split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean);
+    if (fromEnv.length === 0) {
+      return [...R2_DEFAULT_CORS_ORIGINS];
+    }
+    // Always keep local dev origins so localhost uploads keep working.
+    return Array.from(new Set([...R2_DEFAULT_CORS_ORIGINS, ...fromEnv]));
   }
 
   getPublicUrl(): string {
@@ -129,6 +219,30 @@ export class R2StorageService {
     });
     const uploadUrl = await getSignedUrl(this.client!, command, { expiresIn });
     return { uploadUrl, partNumber, expiresIn };
+  }
+
+  /** Server-side multipart part upload (used by same-origin proxy; no browser CORS). */
+  async uploadPart(
+    key: string,
+    uploadId: string,
+    partNumber: number,
+    body: Buffer,
+  ) {
+    this.ensureConfigured();
+    const result = await this.client!.send(
+      new UploadPartCommand({
+        Bucket: this.bucket,
+        Key: key,
+        UploadId: uploadId,
+        PartNumber: partNumber,
+        Body: body,
+      }),
+    );
+    const etag = result.ETag;
+    if (!etag) {
+      throw new ServiceUnavailableException('R2 part upload missing ETag');
+    }
+    return { etag, partNumber };
   }
 
   async completeMultipartUpload(

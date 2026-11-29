@@ -77,6 +77,19 @@ export class ChunkedPartUrlDto {
   partNumber!: number;
 }
 
+export class ProxyChunkedUploadDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  uploadId!: string;
+
+  @ApiProperty({ example: 1, default: 1 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(10_000)
+  partNumber!: number;
+}
+
 export class ChunkedCompletedPartDto {
   @ApiProperty({ example: 1 })
   @Type(() => Number)

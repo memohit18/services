@@ -15,6 +15,8 @@ export default () => ({
     secretAccessKey: process.env.R2_SECRET_ACCESS_KEY,
     bucket: process.env.R2_BUCKET,
     publicUrl: process.env.R2_PUBLIC_URL,
+    /** Comma-separated browser origins allowed for direct R2 PUT (CORS). */
+    corsOrigins: process.env.R2_CORS_ORIGINS,
   },
   jwt: {
     accessSecret: process.env.JWT_ACCESS_SECRET,

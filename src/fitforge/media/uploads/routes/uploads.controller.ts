@@ -1,9 +1,24 @@
-import { Body, Controller, Delete, Get, Param, Post, Query } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Post,
+  Query,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import { memoryStorage } from 'multer';
 import { CurrentUser } from '../../../../common/decorators/current-user.decorator';
 import type { CurrentUserPayload } from '../../../../common/decorators/current-user.decorator';
 import { successResponse } from '../../../../common/utils/api-response';
@@ -12,11 +27,14 @@ import {
   ChunkedPartUrlDto,
   CompleteChunkedUploadDto,
   InitChunkedUploadDto,
+  ProxyChunkedUploadDto,
 } from '../dto/chunked-upload.dto';
 import { ConfirmUploadDto } from '../dto/confirm-upload.dto';
 import { ListUploadsQueryDto } from '../dto/list-uploads-query.dto';
 import { PresignedUploadDto } from '../dto/presigned-upload.dto';
 import { UploadsService } from '../services/uploads.service';
+
+const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 
 @ApiTags('Uploads')
 @ApiBearerAuth()
@@ -41,7 +59,7 @@ export class UploadsController {
   @Post('chunked/init')
   @ApiOperation({
     summary:
-      'Start chunked R2 upload (single PUT under 5MB, multipart at/above 5MB)',
+      'Start chunked R2 upload (single under 5MB, multipart at/above 5MB; bytes via /chunked/proxy)',
   })
   initChunked(
     @CurrentUser() user: CurrentUserPayload,
@@ -52,8 +70,47 @@ export class UploadsController {
       .then((data) => successResponse(data, 'Chunked upload initialized'));
   }
 
+  @Post('chunked/proxy')
+  @ApiOperation({
+    summary:
+      'Upload a file or multipart part to R2 via the API (same-origin; avoids R2 CORS)',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file', 'uploadId', 'partNumber'],
+      properties: {
+        uploadId: { type: 'string', format: 'uuid' },
+        partNumber: { type: 'integer', minimum: 1 },
+        file: { type: 'string', format: 'binary' },
+      },
+    },
+  })
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: MAX_UPLOAD_BYTES },
+    }),
+  )
+  proxyChunk(
+    @CurrentUser() user: CurrentUserPayload,
+    @UploadedFile() file: Express.Multer.File,
+    @Body() dto: ProxyChunkedUploadDto,
+  ) {
+    if (!file) {
+      throw new BadRequestException('file is required');
+    }
+    return this.uploadsService
+      .proxyChunk(user.userId, dto.uploadId, dto.partNumber, file)
+      .then((data) => successResponse(data, 'Chunk uploaded'));
+  }
+
   @Post('chunked/part-url')
-  @ApiOperation({ summary: 'Get a presigned URL for one multipart part' })
+  @ApiOperation({
+    summary:
+      'Optional: get a direct R2 presigned part URL (requires bucket CORS)',
+  })
   partUrl(
     @CurrentUser() user: CurrentUserPayload,
     @Body() dto: ChunkedPartUrlDto,
