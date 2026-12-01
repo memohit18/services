@@ -1,12 +1,20 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
+  ApiPropertyOptional,
   ApiTags,
 } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
-import { ApiPropertyOptional } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import type { CurrentUserPayload } from '../../common/decorators/current-user.decorator';
 import {
@@ -67,6 +75,43 @@ export class JobsController {
     return this.jobsService
       .importManual(user.userId, dto)
       .then((data) => successResponse(data, 'Job imported'));
+  }
+
+  @Post(':id/validate')
+  @ApiOperation({ summary: 'Enqueue normalize/validate for a job posting' })
+  validate(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.jobsService
+      .enqueueValidate(user.userId, id)
+      .then((data) => successResponse(data, 'Validate task enqueued'));
+  }
+
+  @Post(':id/match')
+  @ApiOperation({
+    summary: 'Enqueue AI/deterministic match for a job posting',
+  })
+  match(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.jobsService
+      .enqueueMatch(user.userId, id)
+      .then((data) => successResponse(data, 'Match task enqueued'));
+  }
+
+  @Post(':id/match/sync')
+  @ApiOperation({
+    summary: 'Run match synchronously (useful for debugging / immediate UI)',
+  })
+  matchSync(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.jobsService
+      .matchNow(user.userId, id)
+      .then((data) => successResponse(data, 'Match completed'));
   }
 
   @Get(':id')

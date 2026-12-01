@@ -1,0 +1,258 @@
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
+import { LlmService } from '../../common/ai/llm.service';
+import { PrismaService } from '../../prisma/prisma.service';
+import { buildMatchPrompt, MatchLlmSchema } from './match.schema';
+
+function asStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === 'string');
+}
+
+function overlapScore(left: string[], right: string[]) {
+  if (!left.length || !right.length) return 0;
+  const rightSet = new Set(right.map((item) => item.toLowerCase()));
+  const hits = left.filter((item) => rightSet.has(item.toLowerCase())).length;
+  return Math.round((hits / Math.max(left.length, 1)) * 100);
+}
+
+@Injectable()
+export class MatchingService {
+  private readonly logger = new Logger(MatchingService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly llm: LlmService,
+  ) {}
+
+  async matchForUser(userId: string, jobPostingId: string) {
+    const [profile, preferences, skills, posting] = await Promise.all([
+      this.prisma.careerProfile.findUnique({ where: { userId } }),
+      this.prisma.careerPreference.findUnique({ where: { userId } }),
+      this.prisma.careerSkill.findMany({
+        where: { userId },
+        select: { name: true },
+      }),
+      this.prisma.jobPosting.findUnique({ where: { id: jobPostingId } }),
+    ]);
+
+    if (!posting) {
+      throw new NotFoundException('Job posting not found');
+    }
+
+    const preferredRoles = asStringArray(preferences?.preferredRoles);
+    const preferredSkills = asStringArray(preferences?.preferredSkills);
+    const preferredLocations = asStringArray(preferences?.preferredLocations);
+    const skillNames = skills.map((skill) => skill.name);
+    const remoteOnly = preferences?.remoteOnly ?? true;
+
+    const hardRejectReasons: string[] = [];
+
+    if (posting.geoEligibility === 'ineligible') {
+      hardRejectReasons.push('geo_ineligible');
+    }
+    if (posting.status === 'rejected' || posting.status === 'archived') {
+      hardRejectReasons.push(`status_${posting.status}`);
+    }
+    if (
+      remoteOnly &&
+      (posting.remoteClass === 'hybrid' || posting.remoteClass === 'onsite')
+    ) {
+      hardRejectReasons.push('remote_only_violation');
+    }
+    if (
+      posting.employmentType &&
+      posting.employmentType !== 'full_time' &&
+      asStringArray(preferences?.employmentTypes).length > 0 &&
+      !asStringArray(preferences?.employmentTypes).includes(
+        posting.employmentType,
+      )
+    ) {
+      hardRejectReasons.push('employment_type_mismatch');
+    }
+
+    const roleScore = overlapScore(
+      preferredRoles,
+      [posting.title, posting.descriptionText ?? ''].filter(Boolean) as string[],
+    );
+    // Role overlap against title tokens
+    const titleTokens = posting.title.split(/[\s,/|-]+/).filter(Boolean);
+    const roleTitleScore = overlapScore(preferredRoles, titleTokens);
+
+    const allSkills = [...new Set([...preferredSkills, ...skillNames])];
+    const description = `${posting.title} ${posting.descriptionText ?? ''}`;
+    const skillHits = allSkills.filter((skill) =>
+      description.toLowerCase().includes(skill.toLowerCase()),
+    );
+    const skillScore = allSkills.length
+      ? Math.round((skillHits.length / allSkills.length) * 100)
+      : 0;
+
+    const locationHaystack =
+      `${posting.locationText ?? ''} ${posting.descriptionText ?? ''}`.toLowerCase();
+    const locationHits = preferredLocations.filter((loc) =>
+      locationHaystack.includes(loc.toLowerCase()),
+    );
+    const locationScore = preferredLocations.length
+      ? Math.round((locationHits.length / preferredLocations.length) * 100)
+      : posting.geoEligibility === 'eligible'
+        ? 70
+        : 40;
+
+    let salaryScore = 50;
+    if (
+      preferences?.minSalary != null &&
+      posting.salaryMax != null &&
+      posting.salaryMax < preferences.minSalary
+    ) {
+      salaryScore = 10;
+      hardRejectReasons.push('salary_below_min');
+    } else if (
+      preferences?.maxSalary != null &&
+      posting.salaryMin != null &&
+      posting.salaryMin > preferences.maxSalary
+    ) {
+      salaryScore = 20;
+    } else if (posting.salaryMin != null || posting.salaryMax != null) {
+      salaryScore = 75;
+    }
+
+    const hardRejected = hardRejectReasons.length > 0;
+
+    const deterministicScore = hardRejected
+      ? 0
+      : Math.round(
+          roleTitleScore * 0.35 +
+            skillScore * 0.4 +
+            locationScore * 0.15 +
+            salaryScore * 0.1,
+        );
+
+    let recommendation: 'strong_apply' | 'apply' | 'maybe' | 'skip' = 'skip';
+    if (!hardRejected) {
+      if (deterministicScore >= 80) recommendation = 'strong_apply';
+      else if (deterministicScore >= 60) recommendation = 'apply';
+      else if (deterministicScore >= 35) recommendation = 'maybe';
+      else recommendation = 'skip';
+    }
+
+    const deterministic = {
+      hardRejected,
+      hardRejectReasons,
+      roleScore,
+      roleTitleScore,
+      skillScore,
+      skillHits,
+      locationScore,
+      locationHits,
+      salaryScore,
+      deterministicScore,
+      recommendation,
+    };
+
+    let softScore = deterministicScore;
+    let rationale = hardRejected
+      ? `Hard-filtered: ${hardRejectReasons.join(', ')}`
+      : `Deterministic score ${deterministicScore}`;
+
+    if (!hardRejected && this.llm.isConfigured()) {
+      try {
+        const raw = await this.llm.generateJson<unknown>(
+          buildMatchPrompt({
+            profile: {
+              currentRole: profile?.currentRole,
+              currentCompany: profile?.currentCompany,
+              totalExperience: profile?.totalExperience,
+              summary: profile?.summary,
+              country: profile?.country,
+              city: profile?.city,
+            },
+            preferences: {
+              preferredRoles,
+              preferredSkills,
+              preferredLocations,
+              remoteOnly,
+              minSalary: preferences?.minSalary,
+              maxSalary: preferences?.maxSalary,
+              workAuthorizationCountries: asStringArray(
+                preferences?.workAuthorizationCountries,
+              ),
+            },
+            skills: skillNames,
+            job: {
+              title: posting.title,
+              companyName: posting.companyName,
+              locationText: posting.locationText,
+              remoteClass: posting.remoteClass,
+              geoEligibility: posting.geoEligibility,
+              employmentType: posting.employmentType,
+              descriptionText: (posting.descriptionText ?? '').slice(0, 4000),
+            },
+            deterministic,
+          }),
+        );
+
+        const parsed = MatchLlmSchema.safeParse(raw);
+        if (parsed.success) {
+          // Soft score can refine only; hard rejects stay skip/0 above.
+          softScore = Math.round(
+            deterministicScore * 0.7 + parsed.data.softScore * 0.3,
+          );
+          recommendation = parsed.data.recommendation;
+          rationale = parsed.data.rationale;
+        }
+      } catch (error) {
+        this.logger.warn(
+          `LLM match failed; using deterministic only: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+
+    if (hardRejected) {
+      recommendation = 'skip';
+      softScore = 0;
+    }
+
+    const scoresJson = {
+      ...deterministic,
+      softScore,
+      llmUsed: this.llm.isConfigured() && !hardRejected,
+    };
+
+    const match = await this.prisma.jobMatch.upsert({
+      where: {
+        userId_jobPostingId: { userId, jobPostingId: posting.id },
+      },
+      create: {
+        userId,
+        jobPostingId: posting.id,
+        scoreTotal: softScore,
+        scoresJson: scoresJson as Prisma.InputJsonValue,
+        recommendation,
+        rationale,
+      },
+      update: {
+        scoreTotal: softScore,
+        scoresJson: scoresJson as Prisma.InputJsonValue,
+        recommendation,
+        rationale,
+      },
+      include: {
+        jobPosting: {
+          include: {
+            company: true,
+            sources: {
+              include: {
+                sourceDefinition: { select: { key: true, name: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    return match;
+  }
+}

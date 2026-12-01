@@ -8,6 +8,7 @@ import { ConnectorRegistry } from '../../connectors/connector.registry';
 import type { DiscoveredListing } from '../../connectors/connector.types';
 import { classifyEligibility } from '../../pipelines/eligibility.util';
 import { buildJobFingerprint } from '../../pipelines/fingerprint.util';
+import { PipelineService } from '../../pipelines/pipeline.service';
 import { BackgroundTasksService } from '../../tasks/tasks.service';
 import type { JobAgentJobPayload } from '../../types/job-payloads';
 
@@ -31,6 +32,7 @@ export class DiscoverHandler {
     private readonly tasks: BackgroundTasksService,
     private readonly prisma: PrismaService,
     private readonly connectors: ConnectorRegistry,
+    private readonly pipeline: PipelineService,
   ) {}
 
   async register(concurrency: number) {
@@ -105,9 +107,18 @@ export class DiscoverHandler {
       });
 
       let upserted = 0;
+      const postingIds: string[] = [];
       for (const listing of syncResult.listings) {
-        await this.upsertListing(connection, listing);
+        const postingId = await this.upsertListing(connection, listing);
+        postingIds.push(postingId);
         upserted += 1;
+      }
+
+      for (const postingId of postingIds) {
+        await this.pipeline.enqueueAfterDiscover({
+          userId: connection.userId,
+          jobPostingId: postingId,
+        });
       }
 
       await this.prisma.jobSourceSyncRun.update({
@@ -139,6 +150,7 @@ export class DiscoverHandler {
         pagesFetched: syncResult.pagesFetched,
         listingsFetched: syncResult.listings.length,
         listingsUpserted: upserted,
+        pipelineEnqueued: postingIds.length,
       };
 
       await this.tasks.markSucceeded({
@@ -186,7 +198,7 @@ export class DiscoverHandler {
       sourceDefinitionId: string;
     },
     listing: DiscoveredListing,
-  ) {
+  ): Promise<string> {
     const eligibility = classifyEligibility({
       locationText: listing.locationText,
       descriptionText: listing.descriptionText,
@@ -201,7 +213,7 @@ export class DiscoverHandler {
       remoteClass: listing.remoteClass ?? eligibility.remoteClass,
     });
 
-    await this.prisma.$transaction(async (tx) => {
+    const jobPostingId = await this.prisma.$transaction(async (tx) => {
       const jobPosting = await tx.jobPosting.upsert({
         where: { fingerprint },
         create: {
@@ -297,6 +309,10 @@ export class DiscoverHandler {
           rationale: eligibility.geoNotes,
         },
       });
+
+      return jobPosting.id;
     });
+
+    return jobPostingId;
   }
 }

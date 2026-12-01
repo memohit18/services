@@ -2,15 +2,21 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { createHash } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { MatchingService } from '../matching/matching.service';
 import { classifyEligibility } from '../pipelines/eligibility.util';
 import { buildJobFingerprint } from '../pipelines/fingerprint.util';
+import { PipelineService } from '../pipelines/pipeline.service';
 import { ImportJobDto } from './dto/import-job.dto';
 
 const MANUAL_SOURCE_KEY = 'manual';
 
 @Injectable()
 export class JobsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly pipeline: PipelineService,
+    private readonly matching: MatchingService,
+  ) {}
 
   async listForUser(
     userId: string,
@@ -243,7 +249,58 @@ export class JobsService {
       return jobPosting;
     });
 
-    return this.getForUser(userId, posting.id);
+    const task = await this.pipeline.enqueue(userId, posting.id, 'full');
+    const match = await this.getForUser(userId, posting.id);
+    return { ...match, pipelineTaskId: task.id };
+  }
+
+  async enqueueValidate(userId: string, jobPostingId: string) {
+    await this.ensureUserCanAccess(userId, jobPostingId);
+    const task = await this.pipeline.enqueue(userId, jobPostingId, 'validate');
+    return { taskId: task.id, jobPostingId, stage: 'validate' };
+  }
+
+  async enqueueMatch(userId: string, jobPostingId: string) {
+    await this.ensureUserCanAccess(userId, jobPostingId);
+    const task = await this.pipeline.enqueue(userId, jobPostingId, 'match');
+    return { taskId: task.id, jobPostingId, stage: 'match' };
+  }
+
+  async matchNow(userId: string, jobPostingId: string) {
+    await this.ensureUserCanAccess(userId, jobPostingId);
+    return this.matching.matchForUser(userId, jobPostingId);
+  }
+
+  private async ensureUserCanAccess(userId: string, jobPostingId: string) {
+    const match = await this.prisma.jobMatch.findUnique({
+      where: {
+        userId_jobPostingId: { userId, jobPostingId },
+      },
+      select: { id: true },
+    });
+    if (!match) {
+      // Allow validate/match after import even if match row missing: ensure posting exists
+      // and create a placeholder match ownership for the user.
+      const posting = await this.prisma.jobPosting.findUnique({
+        where: { id: jobPostingId },
+        select: { id: true },
+      });
+      if (!posting) {
+        throw new NotFoundException('Job posting not found');
+      }
+      await this.prisma.jobMatch.upsert({
+        where: {
+          userId_jobPostingId: { userId, jobPostingId },
+        },
+        create: {
+          userId,
+          jobPostingId,
+          recommendation: 'maybe',
+          scoreTotal: 0,
+        },
+        update: {},
+      });
+    }
   }
 }
 

@@ -7,6 +7,9 @@ import { LeverConnector } from './connectors/lever.connector';
 import { ManualConnector } from './connectors/manual.connector';
 import { JobsController } from './jobs/jobs.controller';
 import { JobsService } from './jobs/jobs.service';
+import { MatchingService } from './matching/matching.service';
+import { NormalizeService } from './pipelines/normalize.service';
+import { PipelineService } from './pipelines/pipeline.service';
 import { SourcesController } from './sources/sources.controller';
 import { SourcesService } from './sources/sources.service';
 import { BackgroundTasksController } from './tasks/tasks.controller';
@@ -22,6 +25,9 @@ import { BackgroundTasksService } from './tasks/tasks.service';
     BackgroundTasksService,
     SourcesService,
     JobsService,
+    NormalizeService,
+    MatchingService,
+    PipelineService,
     SafeFetchService,
     ManualConnector,
     GreenhouseConnector,
@@ -33,6 +39,9 @@ import { BackgroundTasksService } from './tasks/tasks.service';
     BackgroundTasksService,
     SourcesService,
     JobsService,
+    NormalizeService,
+    MatchingService,
+    PipelineService,
     ConnectorRegistry,
   ],
 })
