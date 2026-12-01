@@ -14,7 +14,7 @@ export class CreateSourceConnectionDto {
     example: '11111111-1111-1111-1111-111111111001',
     description: 'JobSourceDefinition id',
   })
-  @IsUUID()
+  @IsUUID('all')
   sourceDefinitionId: string;
 
   @ApiPropertyOptional({ example: 'default' })
