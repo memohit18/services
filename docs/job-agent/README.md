@@ -26,6 +26,7 @@ For the next implementation slice, read [`NEXT_PLAN.md`](./NEXT_PLAN.md).
 | 12 | Gmail send-as-you + session UX | Per-user Gmail OAuth (`gmail.send`); approve-send From = user’s mailbox; session expiry → re-login; Agent Workspace soft-error poll UX |
 | — | Career dashboard ops pulse | Live pipeline + module stats (sources, matches, tasks, Gmail/outreach, applications, agents) + attention list |
 | — | Task failure activity log | Mapped error codes, comments, acknowledge/resolve on failed background tasks |
+| — | Business auto-close | Expected agent lifecycle/approval stops auto-resolve with activity note (no debug) |
 
 ### Phase 12 validation (live)
 

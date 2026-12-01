@@ -21,7 +21,11 @@ import {
   AddBackgroundTaskCommentDto,
   ResolveBackgroundTaskDto,
 } from './dto/task-activity.dto';
-import { mapTaskError } from './task-error-map';
+import {
+  isBusinessAutoClose,
+  mapTaskError,
+  type TaskErrorMapping,
+} from './task-error-map';
 
 @Injectable()
 export class BackgroundTasksService {
@@ -59,8 +63,13 @@ export class BackgroundTasksService {
       }),
     ]);
 
+    const enriched = [];
+    for (const item of items) {
+      enriched.push(await this.ensureBusinessAutoClosed(item));
+    }
+
     return {
-      items: items.map((item) => this.withErrorMap(item)),
+      items: enriched.map((item) => this.withErrorMap(item)),
       total,
       page,
       limit,
@@ -89,7 +98,7 @@ export class BackgroundTasksService {
     if (!task) {
       throw new NotFoundException('Background task not found');
     }
-    return this.withErrorMap(task);
+    return this.withErrorMap(await this.ensureBusinessAutoClosed(task));
   }
 
   async enqueueMaintain(userId: string, dto: EnqueueMaintainDto) {
@@ -270,6 +279,7 @@ export class BackgroundTasksService {
   }) {
     const completedAt = new Date();
     const mapping = mapTaskError(input.error);
+    const autoClose = isBusinessAutoClose(mapping);
     await this.prisma.$transaction([
       this.prisma.backgroundTask.update({
         where: { id: input.backgroundTaskId },
@@ -277,8 +287,8 @@ export class BackgroundTasksService {
           status: BACKGROUND_TASK_STATUS.failed,
           error: input.error,
           errorCode: mapping.code,
-          resolutionStatus: 'open',
-          resolvedAt: null,
+          resolutionStatus: autoClose ? 'resolved' : 'open',
+          resolvedAt: autoClose ? completedAt : null,
           completedAt,
         },
       }),
@@ -293,6 +303,8 @@ export class BackgroundTasksService {
     ]);
     await this.appendEvent(input.executionId, 'error', input.error, {
       errorCode: mapping.code,
+      reasonKind: mapping.reasonKind,
+      autoClose,
     });
     await this.appendActivity({
       backgroundTaskId: input.backgroundTaskId,
@@ -303,8 +315,16 @@ export class BackgroundTasksService {
         resolveHint: mapping.resolveHint,
         agentAction: mapping.agentAction ?? 'none',
         rawError: input.error,
+        reasonKind: mapping.reasonKind,
       },
     });
+    if (autoClose) {
+      await this.appendBusinessAutoCloseActivity(
+        input.backgroundTaskId,
+        mapping,
+        input.error,
+      );
+    }
   }
 
   async addComment(
@@ -450,14 +470,82 @@ export class BackgroundTasksService {
     });
   }
 
-  private withErrorMap<T extends { error?: string | null; errorCode?: string | null }>(
-    task: T,
+  private async ensureBusinessAutoClosed<
+    T extends {
+      id: string;
+      status: string;
+      error?: string | null;
+      errorCode?: string | null;
+      resolutionStatus?: string | null;
+    },
+  >(task: T) {
+    if (task.status !== BACKGROUND_TASK_STATUS.failed) return task;
+    if ((task.resolutionStatus ?? 'open') !== 'open') return task;
+
+    const mapping = mapTaskError(task.error);
+    if (!isBusinessAutoClose(mapping)) return task;
+
+    const resolvedAt = new Date();
+    await this.prisma.backgroundTask.update({
+      where: { id: task.id },
+      data: {
+        errorCode: task.errorCode ?? mapping.code,
+        resolutionStatus: 'resolved',
+        resolvedAt,
+      },
+    });
+    await this.appendBusinessAutoCloseActivity(
+      task.id,
+      mapping,
+      task.error ?? '',
+    );
+    return {
+      ...task,
+      errorCode: task.errorCode ?? mapping.code,
+      resolutionStatus: 'resolved',
+      resolvedAt,
+    };
+  }
+
+  private async appendBusinessAutoCloseActivity(
+    backgroundTaskId: string,
+    mapping: TaskErrorMapping,
+    rawError: string,
   ) {
+    await this.appendActivity({
+      backgroundTaskId,
+      kind: 'resolved',
+      errorCode: mapping.code,
+      message:
+        'Auto-closed due to business reason — expected lifecycle/approval stop, not a worker defect. No debugging needed.',
+      data: {
+        reasonKind: 'business',
+        autoClosed: true,
+        title: mapping.title,
+        why: mapping.why,
+        resolveHint: mapping.resolveHint,
+        rawError,
+      },
+    });
+  }
+
+  private withErrorMap<
+    T extends {
+      error?: string | null;
+      errorCode?: string | null;
+      resolutionStatus?: string | null;
+    },
+  >(task: T) {
     const mapping = mapTaskError(task.error);
     return {
       ...task,
       errorCode: task.errorCode ?? mapping.code,
       errorMap: mapping,
+      autoClosedBusiness:
+        mapping.reasonKind === 'business' &&
+        mapping.autoClose &&
+        (task.resolutionStatus === 'resolved' ||
+          task.resolutionStatus === 'acknowledged'),
     };
   }
 }
