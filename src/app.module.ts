@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { LlmModule } from './common/ai/llm.module';
+import { MailModule } from './common/email/mail.module';
 import { ActivityLogsModule } from './activity-logs/activity-logs.module';
 import { AuthModule } from './auth/auth.module';
 import { HealthModule } from './health/health.module';
@@ -30,6 +31,7 @@ import configuration from './config/configuration';
       load: [configuration],
     }),
     LlmModule,
+    MailModule,
     PrismaModule,
     QueueModule,
     MongoDBModule,

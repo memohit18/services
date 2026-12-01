@@ -80,7 +80,7 @@ export class OutreachController {
   @Post('drafts/:id/approve-send')
   @ApiOperation({
     summary:
-      'Explicitly approve sending. External Gmail send is deferred until OAuth is connected.',
+      'Explicitly approve sending. Sends via Resend (same transactional email path as account verification) when configured.',
   })
   approveSend(
     @CurrentUser() user: CurrentUserPayload,
@@ -89,7 +89,12 @@ export class OutreachController {
     return this.outreachService
       .approveSend(user.userId, id)
       .then((data) =>
-        successResponse(data, 'Approved (send deferred until Gmail OAuth)'),
+        successResponse(
+          data,
+          data.sendDeferred
+            ? 'Approved (send deferred — Resend not configured)'
+            : 'Approved and sent via email',
+        ),
       );
   }
 

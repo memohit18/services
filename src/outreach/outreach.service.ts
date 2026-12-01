@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { LlmService } from '../common/ai/llm.service';
+import { MailService } from '../common/email/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateOutreachDraftDto } from './dto/create-outreach-draft.dto';
 import { ReviseOutreachDraftDto } from './dto/revise-outreach-draft.dto';
@@ -24,6 +25,7 @@ export class OutreachService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly llm: LlmService,
+    private readonly mail: MailService,
   ) {}
 
   list(userId: string) {
@@ -206,8 +208,8 @@ export class OutreachService {
   }
 
   /**
-   * Explicit approval gate. Does NOT send email until Gmail integration exists.
-   * Marks as approved and records that send is blocked pending Gmail OAuth.
+   * Explicit approval gate. Sends via Resend (same transactional email path as
+   * account verification) when configured; otherwise marks approved and defers.
    */
   async approveSend(userId: string, id: string) {
     const draft = await this.get(userId, id);
@@ -217,29 +219,101 @@ export class OutreachService {
       );
     }
 
-    const updated = await this.prisma.outreachDraft.update({
-      where: { id: draft.id },
-      data: {
-        status: STATUS.approved,
-        approvedAt: new Date(),
-        // Not marked sent — external send requires Gmail OAuth (later phase).
-      },
-      include: { contact: true, company: true },
+    const toEmail = draft.contact?.email?.trim() || null;
+    if (!toEmail) {
+      throw new BadRequestException(
+        'Recruitment contact email is required before sending',
+      );
+    }
+
+    if (!this.mail.isConfigured()) {
+      const updated = await this.prisma.outreachDraft.update({
+        where: { id: draft.id },
+        data: {
+          status: STATUS.approved,
+          approvedAt: new Date(),
+        },
+        include: { contact: true, company: true },
+      });
+
+      await this.addEvent(
+        draft.id,
+        STATUS.awaitingApproval,
+        STATUS.approved,
+        'User approved send. Delivery deferred — RESEND_API_KEY not configured.',
+        { sendDeferred: true, reason: 'resend_not_configured' },
+      );
+
+      return {
+        ...updated,
+        sendDeferred: true,
+        sendDeferredReason: 'resend_not_configured',
+      };
+    }
+
+    const sender = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { email: true, name: true },
     });
 
-    await this.addEvent(
-      draft.id,
-      STATUS.awaitingApproval,
-      STATUS.approved,
-      'User approved send. Gmail delivery not connected yet — message was not externally sent.',
-      { sendDeferred: true, reason: 'gmail_oauth_pending' },
-    );
+    try {
+      const sent = await this.mail.sendTransactional({
+        to: toEmail,
+        subject: draft.subject,
+        text: draft.body,
+        replyTo: sender?.email?.trim() || null,
+      });
 
-    return {
-      ...updated,
-      sendDeferred: true,
-      sendDeferredReason: 'gmail_oauth_pending',
-    };
+      const updated = await this.prisma.outreachDraft.update({
+        where: { id: draft.id },
+        data: {
+          status: STATUS.sent,
+          approvedAt: new Date(),
+          sentAt: new Date(),
+          error: null,
+        },
+        include: { contact: true, company: true },
+      });
+
+      await this.addEvent(
+        draft.id,
+        STATUS.awaitingApproval,
+        STATUS.sent,
+        'User approved send and message was delivered via Resend',
+        {
+          resendId: sent.id,
+          from: sent.from,
+          to: toEmail,
+          replyTo: sender?.email ?? null,
+        },
+      );
+
+      return {
+        ...updated,
+        sendDeferred: false,
+        resendId: sent.id,
+        emailFrom: sent.from,
+      };
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Email send failed';
+      await this.prisma.outreachDraft.update({
+        where: { id: draft.id },
+        data: {
+          status: STATUS.failed,
+          approvedAt: new Date(),
+          error: message,
+        },
+      });
+      await this.addEvent(
+        draft.id,
+        STATUS.awaitingApproval,
+        STATUS.failed,
+        'User approved send but email delivery failed',
+        { error: message },
+      );
+      throw new BadRequestException(message);
+    }
   }
 
   async cancel(userId: string, id: string) {
