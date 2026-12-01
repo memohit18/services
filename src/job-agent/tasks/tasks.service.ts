@@ -17,6 +17,11 @@ import {
 import type { JobAgentJobPayload } from '../types/job-payloads';
 import { EnqueueMaintainDto } from './dto/enqueue-maintain.dto';
 import { ListBackgroundTasksDto } from './dto/list-background-tasks.dto';
+import {
+  AddBackgroundTaskCommentDto,
+  ResolveBackgroundTaskDto,
+} from './dto/task-activity.dto';
+import { mapTaskError } from './task-error-map';
 
 @Injectable()
 export class BackgroundTasksService {
@@ -46,11 +51,20 @@ export class BackgroundTasksService {
             orderBy: { attempt: 'desc' },
             take: 3,
           },
+          activities: {
+            orderBy: { createdAt: 'desc' },
+            take: 8,
+          },
         },
       }),
     ]);
 
-    return { items, total, page, limit };
+    return {
+      items: items.map((item) => this.withErrorMap(item)),
+      total,
+      page,
+      limit,
+    };
   }
 
   async get(userId: string, id: string) {
@@ -66,12 +80,16 @@ export class BackgroundTasksService {
             },
           },
         },
+        activities: {
+          orderBy: { createdAt: 'asc' },
+          take: 100,
+        },
       },
     });
     if (!task) {
       throw new NotFoundException('Background task not found');
     }
-    return task;
+    return this.withErrorMap(task);
   }
 
   async enqueueMaintain(userId: string, dto: EnqueueMaintainDto) {
@@ -251,12 +269,16 @@ export class BackgroundTasksService {
     error: string;
   }) {
     const completedAt = new Date();
+    const mapping = mapTaskError(input.error);
     await this.prisma.$transaction([
       this.prisma.backgroundTask.update({
         where: { id: input.backgroundTaskId },
         data: {
           status: BACKGROUND_TASK_STATUS.failed,
           error: input.error,
+          errorCode: mapping.code,
+          resolutionStatus: 'open',
+          resolvedAt: null,
           completedAt,
         },
       }),
@@ -269,7 +291,101 @@ export class BackgroundTasksService {
         },
       }),
     ]);
-    await this.appendEvent(input.executionId, 'error', input.error);
+    await this.appendEvent(input.executionId, 'error', input.error, {
+      errorCode: mapping.code,
+    });
+    await this.appendActivity({
+      backgroundTaskId: input.backgroundTaskId,
+      kind: 'mapped',
+      errorCode: mapping.code,
+      message: `${mapping.title}: ${mapping.why}`,
+      data: {
+        resolveHint: mapping.resolveHint,
+        agentAction: mapping.agentAction ?? 'none',
+        rawError: input.error,
+      },
+    });
+  }
+
+  async addComment(
+    userId: string,
+    id: string,
+    dto: AddBackgroundTaskCommentDto,
+  ) {
+    const task = await this.requireOwned(userId, id);
+    const mapping = mapTaskError(task.error);
+    const activity = await this.appendActivity({
+      backgroundTaskId: task.id,
+      userId,
+      kind: 'comment',
+      errorCode: task.errorCode ?? mapping.code,
+      message: dto.message.trim(),
+    });
+    return {
+      task: this.withErrorMap(await this.reloadTask(task.id)),
+      activity,
+    };
+  }
+
+  async resolve(userId: string, id: string, dto: ResolveBackgroundTaskDto) {
+    const task = await this.requireOwned(userId, id);
+    if (task.status !== BACKGROUND_TASK_STATUS.failed) {
+      throw new BadRequestException('Only failed tasks can be acknowledged/resolved');
+    }
+    if (
+      task.resolutionStatus === 'resolved' &&
+      dto.resolution === 'acknowledged'
+    ) {
+      throw new BadRequestException('Task already resolved');
+    }
+
+    const mapping = mapTaskError(task.error);
+    const resolvedAt = new Date();
+    const comment = dto.comment?.trim();
+
+    await this.prisma.backgroundTask.update({
+      where: { id: task.id },
+      data: {
+        resolutionStatus: dto.resolution,
+        resolvedAt,
+        errorCode: task.errorCode ?? mapping.code,
+      },
+    });
+
+    if (comment) {
+      await this.appendActivity({
+        backgroundTaskId: task.id,
+        userId,
+        kind: 'comment',
+        errorCode: task.errorCode ?? mapping.code,
+        message: comment,
+      });
+    }
+
+    await this.appendActivity({
+      backgroundTaskId: task.id,
+      userId,
+      kind: dto.resolution,
+      errorCode: task.errorCode ?? mapping.code,
+      message:
+        dto.resolution === 'resolved'
+          ? 'Marked resolved'
+          : 'Acknowledged failure',
+      data: {
+        mappingCode: mapping.code,
+        mappingTitle: mapping.title,
+      },
+    });
+
+    return this.withErrorMap(await this.reloadTask(task.id));
+  }
+
+  async listActivities(userId: string, id: string) {
+    await this.requireOwned(userId, id);
+    return this.prisma.backgroundTaskActivity.findMany({
+      where: { backgroundTaskId: id },
+      orderBy: { createdAt: 'asc' },
+    });
   }
 
   async appendEvent(
@@ -286,5 +402,62 @@ export class BackgroundTasksService {
         data: data as Prisma.InputJsonValue | undefined,
       },
     });
+  }
+
+  private async requireOwned(userId: string, id: string) {
+    const task = await this.prisma.backgroundTask.findFirst({
+      where: { id, userId },
+    });
+    if (!task) {
+      throw new NotFoundException('Background task not found');
+    }
+    return task;
+  }
+
+  private async reloadTask(id: string) {
+    return this.prisma.backgroundTask.findUniqueOrThrow({
+      where: { id },
+      include: {
+        executions: {
+          orderBy: { attempt: 'desc' },
+          take: 3,
+        },
+        activities: {
+          orderBy: { createdAt: 'asc' },
+          take: 100,
+        },
+      },
+    });
+  }
+
+  private async appendActivity(input: {
+    backgroundTaskId: string;
+    userId?: string | null;
+    kind: string;
+    errorCode?: string | null;
+    message: string;
+    data?: Record<string, unknown>;
+  }) {
+    return this.prisma.backgroundTaskActivity.create({
+      data: {
+        backgroundTaskId: input.backgroundTaskId,
+        userId: input.userId ?? null,
+        kind: input.kind,
+        errorCode: input.errorCode ?? null,
+        message: input.message,
+        data: (input.data ?? undefined) as Prisma.InputJsonValue | undefined,
+      },
+    });
+  }
+
+  private withErrorMap<T extends { error?: string | null; errorCode?: string | null }>(
+    task: T,
+  ) {
+    const mapping = mapTaskError(task.error);
+    return {
+      ...task,
+      errorCode: task.errorCode ?? mapping.code,
+      errorMap: mapping,
+    };
   }
 }

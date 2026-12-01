@@ -20,6 +20,10 @@ import {
 } from '../../common/utils/api-response';
 import { EnqueueMaintainDto } from './dto/enqueue-maintain.dto';
 import { ListBackgroundTasksDto } from './dto/list-background-tasks.dto';
+import {
+  AddBackgroundTaskCommentDto,
+  ResolveBackgroundTaskDto,
+} from './dto/task-activity.dto';
 import { BackgroundTasksService } from './tasks.service';
 
 @ApiTags('Job Agent Tasks')
@@ -61,6 +65,43 @@ export class BackgroundTasksController {
     return this.backgroundTasksService
       .get(user.userId, id)
       .then((data) => successResponse(data));
+  }
+
+  @Get(':id/activities')
+  @ApiOperation({ summary: 'List activity log (comments / resolve / mapped notes)' })
+  listActivities(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.backgroundTasksService
+      .listActivities(user.userId, id)
+      .then((data) => successResponse(data));
+  }
+
+  @Post(':id/comments')
+  @ApiOperation({ summary: 'Add a comment to the task activity log' })
+  addComment(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AddBackgroundTaskCommentDto,
+  ) {
+    return this.backgroundTasksService
+      .addComment(user.userId, id, dto)
+      .then((data) => successResponse(data, 'Comment added'));
+  }
+
+  @Post(':id/resolve')
+  @ApiOperation({
+    summary: 'Acknowledge or resolve a failed task (stores mapped code + activity)',
+  })
+  resolve(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ResolveBackgroundTaskDto,
+  ) {
+    return this.backgroundTasksService
+      .resolve(user.userId, id, dto)
+      .then((data) => successResponse(data, 'Task resolution saved'));
   }
 
   @Post(':id/cancel')
