@@ -7,6 +7,7 @@ import { BACKGROUND_TASK_TYPES } from '../job-agent.constants';
 import { DiscoverHandler } from './handlers/discover.handler';
 import { MaintainHandler } from './handlers/maintain.handler';
 import { PipelineHandler } from './handlers/pipeline.handler';
+import { PrepareHandler } from './handlers/prepare.handler';
 
 @Injectable()
 export class WorkerRegistryService implements OnModuleInit {
@@ -19,6 +20,7 @@ export class WorkerRegistryService implements OnModuleInit {
     private readonly discoverHandler: DiscoverHandler,
     private readonly pipelineHandler: PipelineHandler,
     private readonly intelHandler: IntelHandler,
+    private readonly prepareHandler: PrepareHandler,
   ) {}
 
   async onModuleInit() {
@@ -31,6 +33,7 @@ export class WorkerRegistryService implements OnModuleInit {
     await this.discoverHandler.register(concurrency);
     await this.pipelineHandler.register(concurrency);
     await this.intelHandler.register(concurrency);
+    await this.prepareHandler.register(concurrency);
 
     const cron =
       this.configService.get<string>('jobAgent.maintainCron') ?? '*/15 * * * *';

@@ -1,4 +1,7 @@
 import { Module } from '@nestjs/common';
+import { ApplicationsController } from './applications/applications.controller';
+import { ApplicationsService } from './applications/applications.service';
+import { ChannelResolveService } from './applications/channel-resolve.service';
 import { AshbyConnector } from './connectors/ashby.connector';
 import { ConnectorRegistry } from './connectors/connector.registry';
 import { GreenhouseConnector } from './connectors/greenhouse.connector';
@@ -20,6 +23,7 @@ import { BackgroundTasksService } from './tasks/tasks.service';
     BackgroundTasksController,
     SourcesController,
     JobsController,
+    ApplicationsController,
   ],
   providers: [
     BackgroundTasksService,
@@ -34,6 +38,8 @@ import { BackgroundTasksService } from './tasks/tasks.service';
     LeverConnector,
     AshbyConnector,
     ConnectorRegistry,
+    ChannelResolveService,
+    ApplicationsService,
   ],
   exports: [
     BackgroundTasksService,
@@ -43,6 +49,8 @@ import { BackgroundTasksService } from './tasks/tasks.service';
     MatchingService,
     PipelineService,
     ConnectorRegistry,
+    ChannelResolveService,
+    ApplicationsService,
   ],
 })
 export class JobAgentModule {}

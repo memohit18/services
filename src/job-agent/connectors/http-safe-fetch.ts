@@ -37,6 +37,62 @@ export class SafeFetchService {
     }
   }
 
+  /**
+   * Follow redirects safely and return the final URL (for apply-channel resolve).
+   * Does not download response bodies beyond headers when possible.
+   */
+  async resolveFinalUrl(url: string): Promise<{
+    inputUrl: string;
+    finalUrl: string;
+    status: number;
+  }> {
+    await this.assertSafeUrl(url);
+
+    const timeoutMs =
+      this.configService.get<number>('jobAgent.safeFetchTimeoutMs') ?? 15_000;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      let response: Response;
+      try {
+        response = await fetch(url, {
+          method: 'HEAD',
+          signal: controller.signal,
+          headers: { 'User-Agent': 'ThinkTankJobAgent/1.0' },
+          redirect: 'follow',
+        });
+        if (response.status === 405 || response.status === 403) {
+          response = await fetch(url, {
+            method: 'GET',
+            signal: controller.signal,
+            headers: { 'User-Agent': 'ThinkTankJobAgent/1.0' },
+            redirect: 'follow',
+          });
+        }
+      } catch {
+        response = await fetch(url, {
+          method: 'GET',
+          signal: controller.signal,
+          headers: { 'User-Agent': 'ThinkTankJobAgent/1.0' },
+          redirect: 'follow',
+        });
+      }
+
+      const finalUrl = response.url || url;
+      await this.assertSafeUrl(finalUrl);
+
+      return {
+        inputUrl: url,
+        finalUrl,
+        status: response.status,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private async assertSafeUrl(rawUrl: string) {
     let parsed: URL;
     try {
