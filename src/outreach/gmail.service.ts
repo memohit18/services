@@ -47,9 +47,10 @@ export class GmailService {
         tokenExpiresAt: true,
       },
     });
+    // Treat recent send errors as still "connected" so the UI can retry
+    // without forcing a full OAuth reconnect (e.g. Gmail API just enabled).
     const usable =
-      Boolean(connection?.accessTokenEnc) &&
-      (connection?.status === 'connected' || connection?.status === 'error');
+      connection?.status === 'connected' || connection?.status === 'error';
     return {
       configured,
       connected: usable,
