@@ -8,6 +8,7 @@ import { Prisma } from '@prisma/client';
 import { LlmService } from '../common/ai/llm.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateOutreachDraftDto } from './dto/create-outreach-draft.dto';
+import { ReviseOutreachDraftDto } from './dto/revise-outreach-draft.dto';
 
 const STATUS = {
   draft: 'draft',
@@ -129,7 +130,8 @@ export class OutreachService {
       senderName: user?.name?.trim() || null,
       senderEmail: user?.email?.trim() || null,
       currentRole: profile?.currentRole ?? null,
-      currentCompany: profile?.currentCompany ?? null,
+      // Used only to redact — never included in outbound outreach copy.
+      redactEmployerName: profile?.currentCompany ?? null,
       phone: profile?.phone ?? null,
       city: profile?.city ?? null,
       country: profile?.country ?? null,
@@ -247,10 +249,109 @@ export class OutreachService {
     }
     const updated = await this.prisma.outreachDraft.update({
       where: { id: draft.id },
-      data: { status: STATUS.cancelled },
+      data: {
+        status: STATUS.cancelled,
+        // Free the unique cooldown so the user can draft again.
+        cooldownKey: null,
+      },
       include: { contact: true, company: true },
     });
     await this.addEvent(draft.id, draft.status, STATUS.cancelled, 'Cancelled');
+    return updated;
+  }
+
+  /**
+   * Revise an existing draft from explicit user feedback.
+   * Keeps the same draft row, regenerates subject/body with profile context.
+   */
+  async revise(userId: string, id: string, dto: ReviseOutreachDraftDto) {
+    const draft = await this.get(userId, id);
+    if (
+      draft.status !== STATUS.draft &&
+      draft.status !== STATUS.failed &&
+      draft.status !== STATUS.awaitingApproval
+    ) {
+      throw new BadRequestException(
+        `Cannot revise outreach in status ${draft.status}`,
+      );
+    }
+
+    const feedback = dto.feedback.trim();
+    if (!feedback) {
+      throw new BadRequestException('Feedback is required');
+    }
+
+    let jobTitle = 'the role';
+    let companyName = draft.company?.name || 'your company';
+    let contactName = draft.contact?.name || draft.contact?.title || 'there';
+
+    if (draft.jobPostingId) {
+      const match = await this.prisma.jobMatch.findUnique({
+        where: {
+          userId_jobPostingId: {
+            userId,
+            jobPostingId: draft.jobPostingId,
+          },
+        },
+        include: { jobPosting: true },
+      });
+      if (match) {
+        jobTitle = match.jobPosting.title;
+        companyName = match.jobPosting.companyName || companyName;
+      }
+    }
+
+    const [profile, user] = await Promise.all([
+      this.prisma.careerProfile.findUnique({ where: { userId } }),
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { name: true, email: true },
+      }),
+    ]);
+
+    const generated = await this.generateCopy({
+      kind: draft.kind,
+      jobTitle,
+      companyName,
+      contactName,
+      senderName: user?.name?.trim() || null,
+      senderEmail: user?.email?.trim() || null,
+      currentRole: profile?.currentRole ?? null,
+      // Used only to redact — never included in outbound outreach copy.
+      redactEmployerName: profile?.currentCompany ?? null,
+      phone: profile?.phone ?? null,
+      city: profile?.city ?? null,
+      country: profile?.country ?? null,
+      timezone: profile?.timezone ?? null,
+      profileSummary: profile?.summary ?? null,
+      subjectOverride: dto.subjectHint?.trim() || undefined,
+      previousSubject: draft.subject,
+      previousBody: draft.body,
+      revisionFeedback: feedback,
+    });
+
+    const updated = await this.prisma.outreachDraft.update({
+      where: { id: draft.id },
+      data: {
+        subject: generated.subject,
+        body: generated.body,
+        status: STATUS.draft,
+        error: null,
+      },
+      include: { contact: true, company: true },
+    });
+
+    await this.addEvent(
+      draft.id,
+      draft.status,
+      STATUS.draft,
+      'Revised from user feedback',
+      {
+        feedback,
+        previousSubject: draft.subject,
+      },
+    );
+
     return updated;
   }
 
@@ -262,7 +363,8 @@ export class OutreachService {
     senderName?: string | null;
     senderEmail?: string | null;
     currentRole?: string | null;
-    currentCompany?: string | null;
+    /** Current employer — never written into outreach; only used for redaction. */
+    redactEmployerName?: string | null;
     phone?: string | null;
     city?: string | null;
     country?: string | null;
@@ -270,27 +372,35 @@ export class OutreachService {
     profileSummary?: string | null;
     subjectOverride?: string;
     bodyOverride?: string;
+    previousSubject?: string | null;
+    previousBody?: string | null;
+    revisionFeedback?: string | null;
   }) {
-    if (input.subjectOverride && input.bodyOverride) {
+    if (input.subjectOverride && input.bodyOverride && !input.revisionFeedback) {
       return {
         subject: input.subjectOverride,
-        body: this.applySenderPlaceholders(input.bodyOverride, input),
+        body: this.sanitizeOutreachBody(input.bodyOverride, input),
       };
     }
 
     const senderName = input.senderName || 'Candidate';
     const locationLine = [input.city, input.country].filter(Boolean).join(', ');
+    // Best practice: do not disclose current employer when approaching other companies.
     const signature = [
       'Best regards,',
       senderName,
       input.currentRole || null,
-      input.currentCompany || null,
       locationLine || null,
       input.phone || null,
       input.senderEmail || null,
     ]
       .filter(Boolean)
       .join('\n');
+
+    const safeSummary = this.redactEmployer(
+      input.profileSummary?.slice(0, 500) ?? '',
+      input.redactEmployerName,
+    );
 
     const fallbackSubject =
       input.kind === 'proactive'
@@ -301,27 +411,26 @@ export class OutreachService {
       `Hi ${input.contactName},`,
       '',
       input.kind === 'proactive'
-        ? `I'm ${senderName}, a ${input.currentRole || 'software engineer'}${
-            input.currentCompany ? ` at ${input.currentCompany}` : ''
-          }, interested in opportunities on your team at ${input.companyName}.`
+        ? `I'm ${senderName}, a ${input.currentRole || 'software engineer'}, interested in opportunities on your team at ${input.companyName}.`
         : `I'm ${senderName}${
-            input.currentRole ? `, currently a ${input.currentRole}` : ''
-          }${
-            input.currentCompany ? ` at ${input.currentCompany}` : ''
+            input.currentRole ? `, a ${input.currentRole}` : ''
           }, writing regarding the ${input.jobTitle} role at ${input.companyName}.`,
       '',
-      input.profileSummary
-        ? input.profileSummary.slice(0, 500)
-        : 'Happy to share more about my background if helpful.',
+      safeSummary || 'Happy to share more about my background if helpful.',
+      input.revisionFeedback
+        ? `\n(Revision note applied: ${input.revisionFeedback.slice(0, 240)})`
+        : '',
       '',
       signature,
-    ].join('\n');
+    ]
+      .filter((line) => line !== '')
+      .join('\n');
 
     if (!this.llm.isConfigured()) {
       return {
         subject: input.subjectOverride || fallbackSubject,
         body: input.bodyOverride
-          ? this.applySenderPlaceholders(input.bodyOverride, input)
+          ? this.sanitizeOutreachBody(input.bodyOverride, input)
           : fallbackBody,
       };
     }
@@ -332,29 +441,46 @@ export class OutreachService {
         body?: string;
       }>(
         [
-          'Draft a concise professional job-seeker outreach email.',
+          input.revisionFeedback
+            ? 'Revise this job-seeker outreach email using the user feedback.'
+            : 'Draft a concise professional job-seeker outreach email.',
           'Return ONLY JSON with keys subject and body.',
           'Do not invent facts. Keep under 180 words.',
           'Sign the email using ONLY the provided sender identity fields.',
           'Never use placeholders like [Your Name], [Your Title], or [Your Company].',
+          'CRITICAL: Do NOT mention the candidate current employer/company name anywhere.',
+          'Do not invent a current company. Describe experience by role/skills only.',
           `kind=${input.kind}`,
           `jobTitle=${input.jobTitle}`,
-          `companyName=${input.companyName}`,
+          `targetCompanyName=${input.companyName}`,
           `contactName=${input.contactName}`,
           `senderName=${senderName}`,
           `senderEmail=${input.senderEmail ?? ''}`,
           `currentRole=${input.currentRole ?? ''}`,
-          `currentCompany=${input.currentCompany ?? ''}`,
           `phone=${input.phone ?? ''}`,
           `city=${input.city ?? ''}`,
           `country=${input.country ?? ''}`,
           `timezone=${input.timezone ?? ''}`,
-          `summary=${input.profileSummary ?? ''}`,
+          `summary=${safeSummary}`,
           `requiredSignature=${JSON.stringify(signature)}`,
-        ].join('\n'),
+          input.redactEmployerName
+            ? `doNotMentionEmployer=${input.redactEmployerName}`
+            : '',
+          input.previousSubject
+            ? `previousSubject=${input.previousSubject}`
+            : '',
+          input.previousBody
+            ? `previousBody=${this.redactEmployer(input.previousBody, input.redactEmployerName)}`
+            : '',
+          input.revisionFeedback
+            ? `userFeedback=${input.revisionFeedback}`
+            : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
       );
 
-      const body = this.applySenderPlaceholders(
+      const body = this.sanitizeOutreachBody(
         input.bodyOverride || raw.body || fallbackBody,
         input,
       );
@@ -367,32 +493,50 @@ export class OutreachService {
       return {
         subject: input.subjectOverride || fallbackSubject,
         body: input.bodyOverride
-          ? this.applySenderPlaceholders(input.bodyOverride, input)
+          ? this.sanitizeOutreachBody(input.bodyOverride, input)
           : fallbackBody,
       };
     }
   }
 
-  private applySenderPlaceholders(
+  private sanitizeOutreachBody(
     body: string,
     input: {
       senderName?: string | null;
       senderEmail?: string | null;
       currentRole?: string | null;
-      currentCompany?: string | null;
+      redactEmployerName?: string | null;
       phone?: string | null;
       city?: string | null;
       country?: string | null;
     },
   ) {
     const location = [input.city, input.country].filter(Boolean).join(', ');
-    return body
+    const withPlaceholders = body
       .replace(/\[Your Name\]/gi, input.senderName || 'Candidate')
       .replace(/\[Your Title\]/gi, input.currentRole || '')
-      .replace(/\[Your Company\]/gi, input.currentCompany || '')
+      .replace(/\[Your Company\]/gi, '')
       .replace(/\[Your Email\]/gi, input.senderEmail || '')
       .replace(/\[Your Phone\]/gi, input.phone || '')
       .replace(/\[Your Location\]/gi, location);
+
+    return this.redactEmployer(withPlaceholders, input.redactEmployerName)
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  private redactEmployer(text: string, employerName?: string | null) {
+    if (!text) return '';
+    if (!employerName?.trim()) return text;
+
+    const escaped = employerName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return text
+      .replace(new RegExp(`\\bat\\s+${escaped}\\b`, 'gi'), '')
+      .replace(new RegExp(`\\b${escaped}\\b`, 'gi'), '')
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/\s+([,.])/g, '$1')
+      .trim();
   }
 
   private ensureSignature(body: string, signature: string) {

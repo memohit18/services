@@ -8,6 +8,7 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { CurrentUserPayload } from '../common/decorators/current-user.decorator';
 import { successResponse } from '../common/utils/api-response';
 import { CreateOutreachDraftDto } from './dto/create-outreach-draft.dto';
+import { ReviseOutreachDraftDto } from './dto/revise-outreach-draft.dto';
 import { OutreachService } from './outreach.service';
 
 @ApiTags('Outreach')
@@ -46,6 +47,21 @@ export class OutreachController {
     return this.outreachService
       .get(user.userId, id)
       .then((data) => successResponse(data));
+  }
+
+  @Post('drafts/:id/revise')
+  @ApiOperation({
+    summary:
+      'Revise a draft from user feedback (keeps draft, regenerates copy with profile context)',
+  })
+  revise(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ReviseOutreachDraftDto,
+  ) {
+    return this.outreachService
+      .revise(user.userId, id, dto)
+      .then((data) => successResponse(data, 'Outreach draft revised'));
   }
 
   @Post('drafts/:id/request-approval')
