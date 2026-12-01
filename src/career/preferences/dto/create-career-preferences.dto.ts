@@ -78,6 +78,12 @@ export class CreateCareerPreferencesDto {
   @Min(0)
   maxSalary?: number;
 
+  @ApiPropertyOptional({ example: 'INR', description: 'ISO 4217 currency code' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(8)
+  salaryCurrency?: string;
+
   @ApiPropertyOptional({ example: ['nestjs', 'backend'] })
   @IsOptional()
   @IsArray()
@@ -85,6 +91,25 @@ export class CreateCareerPreferencesDto {
   @IsString({ each: true })
   @MaxLength(80, { each: true })
   searchKeywords?: string[];
+
+  @ApiPropertyOptional({
+    example: ['IN'],
+    description: 'Countries where the user is authorized to work',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @IsString({ each: true })
+  @MaxLength(80, { each: true })
+  workAuthorizationCountries?: string[];
+
+  @ApiPropertyOptional({
+    example: true,
+    description: 'When true, discovery prefers remote-eligible roles',
+  })
+  @IsOptional()
+  @IsBoolean()
+  remoteOnly?: boolean;
 
   @ApiPropertyOptional({ example: false })
   @IsOptional()

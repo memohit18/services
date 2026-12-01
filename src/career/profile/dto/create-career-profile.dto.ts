@@ -68,6 +68,34 @@ export class CreateCareerProfileDto {
   @Max(365)
   noticePeriod?: number;
 
+  @ApiPropertyOptional({ example: '+91 98765 43210' })
+  @Transform(emptyToUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  phone?: string;
+
+  @ApiPropertyOptional({ example: 'IN' })
+  @Transform(emptyToUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  country?: string;
+
+  @ApiPropertyOptional({ example: 'Bengaluru' })
+  @Transform(emptyToUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  city?: string;
+
+  @ApiPropertyOptional({ example: 'Asia/Kolkata' })
+  @Transform(emptyToUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  timezone?: string;
+
   @ApiPropertyOptional({ example: 'https://linkedin.com/in/example' })
   @Transform(emptyToUndefined)
   @IsOptional()

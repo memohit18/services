@@ -33,6 +33,10 @@ export class CareerProfileService {
         expectedMinCtc: dto.expectedMinCtc,
         expectedMaxCtc: dto.expectedMaxCtc,
         noticePeriod: dto.noticePeriod,
+        phone: dto.phone ?? null,
+        country: dto.country ?? null,
+        city: dto.city ?? null,
+        timezone: dto.timezone ?? null,
         linkedinUrl: dto.linkedinUrl ?? null,
         githubUrl: dto.githubUrl ?? null,
         portfolioUrl: dto.portfolioUrl ?? null,
@@ -87,6 +91,10 @@ export class CareerProfileService {
         ...(dto.noticePeriod !== undefined && {
           noticePeriod: dto.noticePeriod,
         }),
+        ...(dto.phone !== undefined && { phone: dto.phone ?? null }),
+        ...(dto.country !== undefined && { country: dto.country ?? null }),
+        ...(dto.city !== undefined && { city: dto.city ?? null }),
+        ...(dto.timezone !== undefined && { timezone: dto.timezone ?? null }),
         ...(dto.linkedinUrl !== undefined && {
           linkedinUrl: dto.linkedinUrl ?? null,
         }),

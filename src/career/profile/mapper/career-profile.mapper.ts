@@ -10,6 +10,10 @@ export type CareerProfileView = {
   expectedMinCtc: number | null;
   expectedMaxCtc: number | null;
   noticePeriod: number | null;
+  phone: string | null;
+  country: string | null;
+  city: string | null;
+  timezone: string | null;
   linkedinUrl: string | null;
   githubUrl: string | null;
   portfolioUrl: string | null;
@@ -30,6 +34,10 @@ export function toCareerProfileView(profile: CareerProfile): CareerProfileView {
     expectedMinCtc: profile.expectedMinCtc,
     expectedMaxCtc: profile.expectedMaxCtc,
     noticePeriod: profile.noticePeriod,
+    phone: profile.phone,
+    country: profile.country,
+    city: profile.city,
+    timezone: profile.timezone,
     linkedinUrl: profile.linkedinUrl,
     githubUrl: profile.githubUrl,
     portfolioUrl: profile.portfolioUrl,

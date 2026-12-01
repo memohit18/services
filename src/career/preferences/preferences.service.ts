@@ -35,7 +35,11 @@ export class CareerPreferencesService {
         blockedCompanies: dto.blockedCompanies ?? undefined,
         minSalary: dto.minSalary,
         maxSalary: dto.maxSalary,
+        salaryCurrency: dto.salaryCurrency ?? 'INR',
         searchKeywords: dto.searchKeywords ?? undefined,
+        workAuthorizationCountries:
+          dto.workAuthorizationCountries ?? undefined,
+        remoteOnly: dto.remoteOnly ?? true,
         autoApply: dto.autoApply ?? false,
         isActive: dto.isActive ?? true,
       },
@@ -85,9 +89,16 @@ export class CareerPreferencesService {
     }
     if (dto.minSalary !== undefined) data.minSalary = dto.minSalary;
     if (dto.maxSalary !== undefined) data.maxSalary = dto.maxSalary;
+    if (dto.salaryCurrency !== undefined) {
+      data.salaryCurrency = dto.salaryCurrency;
+    }
     if (dto.searchKeywords !== undefined) {
       data.searchKeywords = dto.searchKeywords;
     }
+    if (dto.workAuthorizationCountries !== undefined) {
+      data.workAuthorizationCountries = dto.workAuthorizationCountries;
+    }
+    if (dto.remoteOnly !== undefined) data.remoteOnly = dto.remoteOnly;
     if (dto.autoApply !== undefined) data.autoApply = dto.autoApply;
     if (dto.isActive !== undefined) data.isActive = dto.isActive;
 
