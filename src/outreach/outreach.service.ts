@@ -417,9 +417,6 @@ export class OutreachService {
           }, writing regarding the ${input.jobTitle} role at ${input.companyName}.`,
       '',
       safeSummary || 'Happy to share more about my background if helpful.',
-      input.revisionFeedback
-        ? `\n(Revision note applied: ${input.revisionFeedback.slice(0, 240)})`
-        : '',
       '',
       signature,
     ]
