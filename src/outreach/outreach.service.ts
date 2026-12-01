@@ -6,10 +6,10 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { LlmService } from '../common/ai/llm.service';
-import { MailService } from '../common/email/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateOutreachDraftDto } from './dto/create-outreach-draft.dto';
 import { ReviseOutreachDraftDto } from './dto/revise-outreach-draft.dto';
+import { GmailService } from './gmail.service';
 
 const STATUS = {
   draft: 'draft',
@@ -25,7 +25,7 @@ export class OutreachService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly llm: LlmService,
-    private readonly mail: MailService,
+    private readonly gmail: GmailService,
   ) {}
 
   list(userId: string) {
@@ -208,8 +208,8 @@ export class OutreachService {
   }
 
   /**
-   * Explicit approval gate. Sends via Resend (same transactional email path as
-   * account verification) when configured; otherwise marks approved and defers.
+   * Explicit approval gate. Sends via connected Gmail (From = your mailbox).
+   * Defers if Gmail is not connected / not configured.
    */
   async approveSend(userId: string, id: string) {
     const draft = await this.get(userId, id);
@@ -226,7 +226,8 @@ export class OutreachService {
       );
     }
 
-    if (!this.mail.isConfigured()) {
+    const gmailStatus = await this.gmail.getStatus(userId);
+    if (!gmailStatus.configured || !gmailStatus.connected) {
       const updated = await this.prisma.outreachDraft.update({
         where: { id: draft.id },
         data: {
@@ -236,32 +237,32 @@ export class OutreachService {
         include: { contact: true, company: true },
       });
 
+      const reason = !gmailStatus.configured
+        ? 'gmail_oauth_not_configured'
+        : 'gmail_not_connected';
       await this.addEvent(
         draft.id,
         STATUS.awaitingApproval,
         STATUS.approved,
-        'User approved send. Delivery deferred — RESEND_API_KEY not configured.',
-        { sendDeferred: true, reason: 'resend_not_configured' },
+        'User approved send. Delivery deferred — connect Gmail to send as you.',
+        { sendDeferred: true, reason },
       );
 
       return {
         ...updated,
         sendDeferred: true,
-        sendDeferredReason: 'resend_not_configured',
+        sendDeferredReason: reason,
+        gmailConfigured: gmailStatus.configured,
+        gmailConnected: gmailStatus.connected,
       };
     }
 
-    const sender = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { email: true, name: true },
-    });
-
     try {
-      const sent = await this.mail.sendTransactional({
+      const sent = await this.gmail.sendEmail({
+        userId,
         to: toEmail,
         subject: draft.subject,
-        text: draft.body,
-        replyTo: sender?.email?.trim() || null,
+        body: draft.body,
       });
 
       const updated = await this.prisma.outreachDraft.update({
@@ -279,24 +280,25 @@ export class OutreachService {
         draft.id,
         STATUS.awaitingApproval,
         STATUS.sent,
-        'User approved send and message was delivered via Resend',
+        'User approved send and message was delivered from connected Gmail',
         {
-          resendId: sent.id,
+          gmailMessageId: sent.messageId,
           from: sent.from,
           to: toEmail,
-          replyTo: sender?.email ?? null,
         },
       );
 
       return {
         ...updated,
         sendDeferred: false,
-        resendId: sent.id,
+        gmailMessageId: sent.messageId,
         emailFrom: sent.from,
+        gmailConfigured: true,
+        gmailConnected: true,
       };
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : 'Email send failed';
+        error instanceof Error ? error.message : 'Gmail send failed';
       await this.prisma.outreachDraft.update({
         where: { id: draft.id },
         data: {
@@ -309,7 +311,7 @@ export class OutreachService {
         draft.id,
         STATUS.awaitingApproval,
         STATUS.failed,
-        'User approved send but email delivery failed',
+        'User approved send but Gmail delivery failed',
         { error: message },
       );
       throw new BadRequestException(message);

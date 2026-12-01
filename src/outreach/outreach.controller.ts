@@ -1,21 +1,38 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  Res,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import type { Response } from 'express';
+import { Public } from '../auth/decorators/public.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { CurrentUserPayload } from '../common/decorators/current-user.decorator';
 import { successResponse } from '../common/utils/api-response';
 import { CreateOutreachDraftDto } from './dto/create-outreach-draft.dto';
+import { GmailTestSendDto } from './dto/gmail-test-send.dto';
 import { ReviseOutreachDraftDto } from './dto/revise-outreach-draft.dto';
+import { GmailService } from './gmail.service';
 import { OutreachService } from './outreach.service';
 
 @ApiTags('Outreach')
 @ApiBearerAuth()
 @Controller('job-agent/outreach')
 export class OutreachController {
-  constructor(private readonly outreachService: OutreachService) {}
+  constructor(
+    private readonly outreachService: OutreachService,
+    private readonly gmail: GmailService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: 'List outreach drafts for the current user' })
@@ -25,10 +42,68 @@ export class OutreachController {
       .then((data) => successResponse(data));
   }
 
-  @Post('drafts')
+  @Get('gmail/status')
   @ApiOperation({
-    summary: 'Create an outreach draft (does not send)',
+    summary: 'Gmail connect status (send-as-you using login Google client)',
   })
+  gmailStatus(@CurrentUser() user: CurrentUserPayload) {
+    return this.gmail
+      .getStatus(user.userId)
+      .then((data) => successResponse(data));
+  }
+
+  @Post('gmail/connect')
+  @ApiOperation({
+    summary: 'Start Gmail OAuth (same Google client as login + gmail.send)',
+  })
+  gmailConnect(@CurrentUser() user: CurrentUserPayload) {
+    return successResponse(
+      this.gmail.createConnectUrl(user.userId),
+      'Open authUrl to connect Gmail send access',
+    );
+  }
+
+  @Public()
+  @Get('gmail/callback')
+  @ApiOperation({ summary: 'OAuth callback from Google (public; state-signed)' })
+  async gmailCallback(
+    @Query('code') code: string | undefined,
+    @Query('state') state: string | undefined,
+    @Query('error') error: string | undefined,
+    @Res() res: Response,
+  ) {
+    const result = await this.gmail.handleCallback({ code, state, error });
+    return res.redirect(result.redirectUrl);
+  }
+
+  @Post('gmail/disconnect')
+  @ApiOperation({ summary: 'Disconnect stored Gmail OAuth tokens' })
+  gmailDisconnect(@CurrentUser() user: CurrentUserPayload) {
+    return this.gmail
+      .disconnect(user.userId)
+      .then((data) => successResponse(data, 'Gmail disconnected'));
+  }
+
+  @Post('gmail/test-send')
+  @ApiOperation({
+    summary:
+      'Send a validation email from the connected Gmail (From = your mailbox)',
+  })
+  async gmailTestSend(
+    @CurrentUser() user: CurrentUserPayload,
+    @Body() dto: GmailTestSendDto,
+  ) {
+    const status = await this.gmail.getStatus(user.userId);
+    const destination = dto.to?.trim() || status.connection?.email;
+    if (!destination) {
+      throw new BadRequestException('Connect Gmail first (or pass { to })');
+    }
+    const data = await this.gmail.sendTestEmail(user.userId, destination);
+    return successResponse(data, 'Test email sent from your Gmail');
+  }
+
+  @Post('drafts')
+  @ApiOperation({ summary: 'Create an outreach draft (does not send)' })
   create(
     @CurrentUser() user: CurrentUserPayload,
     @Body() dto: CreateOutreachDraftDto,
@@ -80,7 +155,7 @@ export class OutreachController {
   @Post('drafts/:id/approve-send')
   @ApiOperation({
     summary:
-      'Explicitly approve sending. Sends via Resend (same transactional email path as account verification) when configured.',
+      'Approve and send via connected Gmail (From = your address). Defers if not connected.',
   })
   approveSend(
     @CurrentUser() user: CurrentUserPayload,
@@ -92,8 +167,8 @@ export class OutreachController {
         successResponse(
           data,
           data.sendDeferred
-            ? 'Approved (send deferred — Resend not configured)'
-            : 'Approved and sent via email',
+            ? 'Approved (send deferred — connect Gmail)'
+            : 'Approved and sent from your Gmail',
         ),
       );
   }

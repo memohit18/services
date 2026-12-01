@@ -81,4 +81,20 @@ export default () => ({
     apiKey: process.env.RESEND_API_KEY,
     from: process.env.RESEND_FROM ?? 'onboarding@resend.dev',
   },
+  // Reuse the same Google OAuth web client as auth-service login.
+  google: {
+    clientId: process.env.GOOGLE_CLIENT_ID,
+    clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+  },
+  gmail: {
+    redirectUri:
+      process.env.GOOGLE_GMAIL_REDIRECT_URI ??
+      process.env.GOOGLE_OAUTH_REDIRECT_URI,
+    tokenEncryptionKey:
+      process.env.GMAIL_TOKEN_ENCRYPTION_KEY ??
+      process.env.JWT_ACCESS_SECRET,
+    successRedirect:
+      process.env.GMAIL_OAUTH_SUCCESS_REDIRECT ??
+      'http://localhost:3000/career/outreach',
+  },
 });
