@@ -47,9 +47,12 @@ export class GmailService {
         tokenExpiresAt: true,
       },
     });
+    const usable =
+      Boolean(connection?.accessTokenEnc) &&
+      (connection?.status === 'connected' || connection?.status === 'error');
     return {
       configured,
-      connected: Boolean(connection && connection.status === 'connected'),
+      connected: usable,
       connection: connection
         ? {
             email: connection.email,
@@ -246,7 +249,10 @@ export class GmailService {
     const connection = await this.prisma.userGmailConnection.findUnique({
       where: { userId: input.userId },
     });
-    if (!connection || connection.status !== 'connected') {
+    if (
+      !connection?.accessTokenEnc ||
+      (connection.status !== 'connected' && connection.status !== 'error')
+    ) {
       throw new BadRequestException(
         'Connect Gmail first so outreach can send from your address',
       );
@@ -296,6 +302,10 @@ export class GmailService {
         url: 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send',
         method: 'POST',
         data: { raw: encoded },
+      });
+      await this.prisma.userGmailConnection.update({
+        where: { userId: input.userId },
+        data: { status: 'connected', lastError: null },
       });
       return {
         messageId: response.data.id || 'unknown',
