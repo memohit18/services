@@ -14,7 +14,9 @@ import { RoadmapsModule } from './roadmaps/roadmaps.module';
 import { FitforgeModule } from './fitforge/fitforge.module';
 import { CareerModule } from './career/career.module';
 import { DesignModule } from './design/design.module';
+import { JobAgentModule } from './job-agent/job-agent.module';
 import { PermissionsModule } from './permissions/permissions.module';
+import { QueueModule } from './queue/queue.module';
 import configuration from './config/configuration';
 
 @Module({
@@ -26,6 +28,7 @@ import configuration from './config/configuration';
     }),
     LlmModule,
     PrismaModule,
+    QueueModule,
     MongoDBModule,
     AuthModule,
     ActivityLogsModule,
@@ -36,9 +39,11 @@ import configuration from './config/configuration';
     UserProgressModule,
     RoadmapsModule,
     CareerModule,
+    JobAgentModule,
     DesignModule,
     PermissionsModule,
     FitforgeModule,
   ],
 })
 export class AppModule {}
+

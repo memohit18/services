@@ -1,0 +1,47 @@
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { PgBossService } from '../../queue/pg-boss.service';
+import { JOB_AGENT_QUEUES } from '../../queue/queue.constants';
+import { BACKGROUND_TASK_TYPES } from '../job-agent.constants';
+import { DiscoverHandler } from './handlers/discover.handler';
+import { MaintainHandler } from './handlers/maintain.handler';
+
+@Injectable()
+export class WorkerRegistryService implements OnModuleInit {
+  private readonly logger = new Logger(WorkerRegistryService.name);
+
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly pgBoss: PgBossService,
+    private readonly maintainHandler: MaintainHandler,
+    private readonly discoverHandler: DiscoverHandler,
+  ) {}
+
+  async onModuleInit() {
+    const concurrency = Math.max(
+      1,
+      this.configService.get<number>('jobAgent.workerConcurrency') ?? 2,
+    );
+
+    await this.maintainHandler.register(concurrency);
+    await this.discoverHandler.register(concurrency);
+
+    const cron =
+      this.configService.get<string>('jobAgent.maintainCron') ?? '*/15 * * * *';
+
+    await this.pgBoss.schedule(
+      JOB_AGENT_QUEUES.maintain,
+      cron,
+      {
+        type: BACKGROUND_TASK_TYPES.maintain,
+        payload: { reason: 'scheduled-tick' },
+        __scheduled: true,
+      },
+      { tz: 'UTC' },
+    );
+
+    this.logger.log(
+      `Job-agent workers registered; maintain cron=${cron}`,
+    );
+  }
+}

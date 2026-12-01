@@ -57,4 +57,16 @@ export default () => ({
       runtime: process.env.CURSOR_RUNTIME,
     },
   },
+  jobAgent: {
+    pgbossSchema: process.env.JOB_AGENT_PGBOSS_SCHEMA ?? 'pgboss',
+    workerConcurrency: parseInt(
+      process.env.JOB_AGENT_WORKER_CONCURRENCY ?? '2',
+      10,
+    ),
+    safeFetchTimeoutMs: parseInt(
+      process.env.JOB_AGENT_SAFE_FETCH_TIMEOUT_MS ?? '15000',
+      10,
+    ),
+    maintainCron: process.env.JOB_AGENT_MAINTAIN_CRON ?? '*/15 * * * *',
+  },
 });
