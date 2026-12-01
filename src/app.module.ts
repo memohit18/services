@@ -12,6 +12,7 @@ import { SubmissionsModule } from './submissions/submissions.module';
 import { UserProgressModule } from './user-progress/user-progress.module';
 import { RoadmapsModule } from './roadmaps/roadmaps.module';
 import { FitforgeModule } from './fitforge/fitforge.module';
+import { AgentsModule } from './agents/agents.module';
 import { CareerModule } from './career/career.module';
 import { CompanyIntelModule } from './company-intel/company-intel.module';
 import { DesignModule } from './design/design.module';
@@ -44,6 +45,7 @@ import configuration from './config/configuration';
     JobAgentModule,
     CompanyIntelModule,
     OutreachModule,
+    AgentsModule,
     DesignModule,
     PermissionsModule,
     FitforgeModule,
