@@ -24,6 +24,7 @@ For the next implementation slice, read [`NEXT_PLAN.md`](./NEXT_PLAN.md).
 | 10 | Agent Workspace foundation | Registry, plans, approvals, Workspace UI |
 | 11 | Multi-agent orchestration | LangGraph supervisor + domain tools + `ja.agent` (in-memory checkpointer) |
 | 12 | Gmail send-as-you + session UX | Per-user Gmail OAuth (`gmail.send`); approve-send From = user’s mailbox; session expiry → re-login; Agent Workspace soft-error poll UX |
+| — | Career dashboard ops pulse | Live pipeline + module stats (sources, matches, tasks, Gmail/outreach, applications, agents) + attention list |
 
 ### Phase 12 validation (live)
 
