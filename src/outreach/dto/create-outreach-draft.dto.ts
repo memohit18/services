@@ -4,17 +4,17 @@ import { IsIn, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 export class CreateOutreachDraftDto {
   @ApiPropertyOptional()
   @IsOptional()
-  @IsUUID()
+  @IsUUID('4')
   companyId?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsUUID()
+  @IsUUID('4')
   contactId?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsUUID()
+  @IsUUID('4')
   jobPostingId?: string;
 
   @ApiPropertyOptional({ enum: ['job_specific', 'proactive'], default: 'job_specific' })

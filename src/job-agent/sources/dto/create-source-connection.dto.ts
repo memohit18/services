@@ -11,10 +11,10 @@ import {
 
 export class CreateSourceConnectionDto {
   @ApiProperty({
-    example: '11111111-1111-1111-1111-111111111001',
-    description: 'JobSourceDefinition id',
+    example: 'a1111111-1111-4111-8111-111111111001',
+    description: 'JobSourceDefinition id (RFC-4122 UUID v4)',
   })
-  @IsUUID('all')
+  @IsUUID('4')
   sourceDefinitionId: string;
 
   @ApiPropertyOptional({ example: 'default' })
