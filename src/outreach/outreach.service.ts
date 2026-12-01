@@ -113,17 +113,28 @@ export class OutreachService {
       if (company) companyName = company.name;
     }
 
-    const profile = await this.prisma.careerProfile.findUnique({
-      where: { userId },
-    });
+    const [profile, user] = await Promise.all([
+      this.prisma.careerProfile.findUnique({ where: { userId } }),
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { name: true, email: true },
+      }),
+    ]);
 
     const generated = await this.generateCopy({
       kind,
       jobTitle,
       companyName,
       contactName,
-      profileSummary: profile?.summary,
-      currentRole: profile?.currentRole,
+      senderName: user?.name?.trim() || null,
+      senderEmail: user?.email?.trim() || null,
+      currentRole: profile?.currentRole ?? null,
+      currentCompany: profile?.currentCompany ?? null,
+      phone: profile?.phone ?? null,
+      city: profile?.city ?? null,
+      country: profile?.country ?? null,
+      timezone: profile?.timezone ?? null,
+      profileSummary: profile?.summary ?? null,
       subjectOverride: dto.subject,
       bodyOverride: dto.body,
     });
@@ -248,17 +259,38 @@ export class OutreachService {
     jobTitle: string;
     companyName: string;
     contactName: string;
-    profileSummary?: string | null;
+    senderName?: string | null;
+    senderEmail?: string | null;
     currentRole?: string | null;
+    currentCompany?: string | null;
+    phone?: string | null;
+    city?: string | null;
+    country?: string | null;
+    timezone?: string | null;
+    profileSummary?: string | null;
     subjectOverride?: string;
     bodyOverride?: string;
   }) {
     if (input.subjectOverride && input.bodyOverride) {
       return {
         subject: input.subjectOverride,
-        body: input.bodyOverride,
+        body: this.applySenderPlaceholders(input.bodyOverride, input),
       };
     }
+
+    const senderName = input.senderName || 'Candidate';
+    const locationLine = [input.city, input.country].filter(Boolean).join(', ');
+    const signature = [
+      'Best regards,',
+      senderName,
+      input.currentRole || null,
+      input.currentCompany || null,
+      locationLine || null,
+      input.phone || null,
+      input.senderEmail || null,
+    ]
+      .filter(Boolean)
+      .join('\n');
 
     const fallbackSubject =
       input.kind === 'proactive'
@@ -269,20 +301,28 @@ export class OutreachService {
       `Hi ${input.contactName},`,
       '',
       input.kind === 'proactive'
-        ? `I'm a ${input.currentRole || 'software engineer'} interested in opportunities on your team at ${input.companyName}.`
-        : `I'm writing regarding the ${input.jobTitle} role at ${input.companyName}.`,
+        ? `I'm ${senderName}, a ${input.currentRole || 'software engineer'}${
+            input.currentCompany ? ` at ${input.currentCompany}` : ''
+          }, interested in opportunities on your team at ${input.companyName}.`
+        : `I'm ${senderName}${
+            input.currentRole ? `, currently a ${input.currentRole}` : ''
+          }${
+            input.currentCompany ? ` at ${input.currentCompany}` : ''
+          }, writing regarding the ${input.jobTitle} role at ${input.companyName}.`,
       '',
       input.profileSummary
         ? input.profileSummary.slice(0, 500)
         : 'Happy to share more about my background if helpful.',
       '',
-      'Best regards',
+      signature,
     ].join('\n');
 
     if (!this.llm.isConfigured()) {
       return {
         subject: input.subjectOverride || fallbackSubject,
-        body: input.bodyOverride || fallbackBody,
+        body: input.bodyOverride
+          ? this.applySenderPlaceholders(input.bodyOverride, input)
+          : fallbackBody,
       };
     }
 
@@ -292,28 +332,80 @@ export class OutreachService {
         body?: string;
       }>(
         [
-          'Draft a concise professional recruiter outreach email.',
+          'Draft a concise professional job-seeker outreach email.',
           'Return ONLY JSON with keys subject and body.',
           'Do not invent facts. Keep under 180 words.',
+          'Sign the email using ONLY the provided sender identity fields.',
+          'Never use placeholders like [Your Name], [Your Title], or [Your Company].',
           `kind=${input.kind}`,
           `jobTitle=${input.jobTitle}`,
           `companyName=${input.companyName}`,
           `contactName=${input.contactName}`,
+          `senderName=${senderName}`,
+          `senderEmail=${input.senderEmail ?? ''}`,
           `currentRole=${input.currentRole ?? ''}`,
+          `currentCompany=${input.currentCompany ?? ''}`,
+          `phone=${input.phone ?? ''}`,
+          `city=${input.city ?? ''}`,
+          `country=${input.country ?? ''}`,
+          `timezone=${input.timezone ?? ''}`,
           `summary=${input.profileSummary ?? ''}`,
+          `requiredSignature=${JSON.stringify(signature)}`,
         ].join('\n'),
+      );
+
+      const body = this.applySenderPlaceholders(
+        input.bodyOverride || raw.body || fallbackBody,
+        input,
       );
 
       return {
         subject: input.subjectOverride || raw.subject || fallbackSubject,
-        body: input.bodyOverride || raw.body || fallbackBody,
+        body: this.ensureSignature(body, signature),
       };
     } catch {
       return {
         subject: input.subjectOverride || fallbackSubject,
-        body: input.bodyOverride || fallbackBody,
+        body: input.bodyOverride
+          ? this.applySenderPlaceholders(input.bodyOverride, input)
+          : fallbackBody,
       };
     }
+  }
+
+  private applySenderPlaceholders(
+    body: string,
+    input: {
+      senderName?: string | null;
+      senderEmail?: string | null;
+      currentRole?: string | null;
+      currentCompany?: string | null;
+      phone?: string | null;
+      city?: string | null;
+      country?: string | null;
+    },
+  ) {
+    const location = [input.city, input.country].filter(Boolean).join(', ');
+    return body
+      .replace(/\[Your Name\]/gi, input.senderName || 'Candidate')
+      .replace(/\[Your Title\]/gi, input.currentRole || '')
+      .replace(/\[Your Company\]/gi, input.currentCompany || '')
+      .replace(/\[Your Email\]/gi, input.senderEmail || '')
+      .replace(/\[Your Phone\]/gi, input.phone || '')
+      .replace(/\[Your Location\]/gi, location);
+  }
+
+  private ensureSignature(body: string, signature: string) {
+    const trimmed = body.trim();
+    if (!trimmed) return signature;
+    const firstSigLine = signature.split('\n')[0]?.toLowerCase() ?? '';
+    if (
+      firstSigLine &&
+      trimmed.toLowerCase().includes(firstSigLine.replace(',', ''))
+    ) {
+      return trimmed;
+    }
+    return `${trimmed}\n\n${signature}`;
   }
 
   private addEvent(
