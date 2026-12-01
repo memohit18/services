@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { LlmService } from '../../common/ai/llm.service';
+import { htmlToPlainText } from '../../common/utils/html-to-plain-text';
 import { PrismaService } from '../../prisma/prisma.service';
 import { buildMatchPrompt, MatchLlmSchema } from './match.schema';
 
@@ -40,6 +41,7 @@ export class MatchingService {
       throw new NotFoundException('Job posting not found');
     }
 
+    const descriptionText = htmlToPlainText(posting.descriptionText);
     const preferredRoles = asStringArray(preferences?.preferredRoles);
     const preferredSkills = asStringArray(preferences?.preferredSkills);
     const preferredLocations = asStringArray(preferences?.preferredLocations);
@@ -73,14 +75,14 @@ export class MatchingService {
 
     const roleScore = overlapScore(
       preferredRoles,
-      [posting.title, posting.descriptionText ?? ''].filter(Boolean) as string[],
+      [posting.title, descriptionText].filter(Boolean) as string[],
     );
     // Role overlap against title tokens
     const titleTokens = posting.title.split(/[\s,/|-]+/).filter(Boolean);
     const roleTitleScore = overlapScore(preferredRoles, titleTokens);
 
     const allSkills = [...new Set([...preferredSkills, ...skillNames])];
-    const description = `${posting.title} ${posting.descriptionText ?? ''}`;
+    const description = `${posting.title} ${descriptionText}`;
     const skillHits = allSkills.filter((skill) =>
       description.toLowerCase().includes(skill.toLowerCase()),
     );
@@ -89,7 +91,7 @@ export class MatchingService {
       : 0;
 
     const locationHaystack =
-      `${posting.locationText ?? ''} ${posting.descriptionText ?? ''}`.toLowerCase();
+      `${posting.locationText ?? ''} ${descriptionText}`.toLowerCase();
     const locationHits = preferredLocations.filter((loc) =>
       locationHaystack.includes(loc.toLowerCase()),
     );
@@ -186,7 +188,7 @@ export class MatchingService {
               remoteClass: posting.remoteClass,
               geoEligibility: posting.geoEligibility,
               employmentType: posting.employmentType,
-              descriptionText: (posting.descriptionText ?? '').slice(0, 4000),
+              descriptionText: descriptionText.slice(0, 4000),
             },
             deterministic,
           }),

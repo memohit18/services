@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { htmlToPlainText } from '../../common/utils/html-to-plain-text';
 import { SafeFetchService } from './http-safe-fetch';
 import type {
   ConnectorSyncContext,
@@ -38,7 +39,9 @@ export class LeverConnector implements JobSourceConnector {
         title: job.text || 'Untitled role',
         companyName: String(ctx.configJson?.companyName ?? site),
         locationText: job.categories?.location ?? null,
-        descriptionText: job.descriptionPlain || stripHtml(job.description ?? ''),
+        descriptionText: htmlToPlainText(
+          job.descriptionPlain || job.description || '',
+        ),
         applyUrl: job.applyUrl ?? job.hostedUrl ?? null,
         sourceUrl: job.hostedUrl ?? job.applyUrl ?? null,
         employmentType: job.categories?.commitment ?? 'full_time',
@@ -52,8 +55,4 @@ export class LeverConnector implements JobSourceConnector {
       listings,
     };
   }
-}
-
-function stripHtml(value: string) {
-  return value.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 }

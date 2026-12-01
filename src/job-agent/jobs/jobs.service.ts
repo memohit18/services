@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { createHash } from 'crypto';
+import { htmlToPlainText } from '../../common/utils/html-to-plain-text';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MatchingService } from '../matching/matching.service';
 import { classifyEligibility } from '../pipelines/eligibility.util';
@@ -55,7 +56,12 @@ export class JobsService {
       }),
     ]);
 
-    return { items: matches, total, page, limit };
+    return {
+      items: matches.map((match) => withPlainDescription(match)),
+      total,
+      page,
+      limit,
+    };
   }
 
   async getForUser(userId: string, jobPostingId: string) {
@@ -81,7 +87,7 @@ export class JobsService {
       throw new NotFoundException('Job not found for user');
     }
 
-    return match;
+    return withPlainDescription(match);
   }
 
   async importManual(userId: string, dto: ImportJobDto) {
@@ -110,15 +116,16 @@ export class JobsService {
       update: {},
     });
 
-    const title = dto.title?.trim() || inferTitle(dto.descriptionText);
+    const descriptionText = htmlToPlainText(dto.descriptionText);
+    const title = dto.title?.trim() || inferTitle(descriptionText);
     const companyName =
-      dto.companyName?.trim() || inferCompany(dto.descriptionText) || 'Unknown';
+      dto.companyName?.trim() || inferCompany(descriptionText) || 'Unknown';
     const sourceUrl = dto.sourceUrl ?? dto.applyUrl ?? null;
     const applyUrl = dto.applyUrl ?? dto.sourceUrl ?? null;
 
     const eligibility = classifyEligibility({
       locationText: dto.locationText,
-      descriptionText: dto.descriptionText,
+      descriptionText,
       remoteOnly: true,
     });
 
@@ -149,7 +156,7 @@ export class JobsService {
           geoEligibility: eligibility.geoEligibility,
           geoNotes: eligibility.geoNotes,
           locationText: dto.locationText,
-          descriptionText: dto.descriptionText,
+          descriptionText,
           applyUrl,
           sourceUrl,
           status:
@@ -162,7 +169,7 @@ export class JobsService {
           geoEligibility: eligibility.geoEligibility,
           geoNotes: eligibility.geoNotes,
           locationText: dto.locationText,
-          descriptionText: dto.descriptionText,
+          descriptionText,
           applyUrl,
           sourceUrl,
           status:
@@ -302,6 +309,19 @@ export class JobsService {
       });
     }
   }
+}
+
+function withPlainDescription<
+  T extends { jobPosting?: { descriptionText?: string | null } | null },
+>(match: T): T {
+  if (!match.jobPosting) return match;
+  return {
+    ...match,
+    jobPosting: {
+      ...match.jobPosting,
+      descriptionText: htmlToPlainText(match.jobPosting.descriptionText),
+    },
+  };
 }
 
 function inferTitle(description: string) {

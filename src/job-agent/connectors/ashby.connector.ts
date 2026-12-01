@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { htmlToPlainText } from '../../common/utils/html-to-plain-text';
 import { SafeFetchService } from './http-safe-fetch';
 import type {
   ConnectorSyncContext,
@@ -43,8 +44,9 @@ export class AshbyConnector implements JobSourceConnector {
       title: job.title || 'Untitled role',
       companyName: String(ctx.configJson?.companyName ?? boardName),
       locationText: job.location ?? null,
-      descriptionText:
-        job.descriptionPlain || stripHtml(job.descriptionHtml ?? ''),
+      descriptionText: htmlToPlainText(
+        job.descriptionPlain || job.descriptionHtml || '',
+      ),
       applyUrl: job.applyUrl ?? job.jobUrl ?? null,
       sourceUrl: job.jobUrl ?? job.applyUrl ?? null,
       employmentType: 'full_time',
@@ -57,8 +59,4 @@ export class AshbyConnector implements JobSourceConnector {
       listings,
     };
   }
-}
-
-function stripHtml(value: string) {
-  return value.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 }

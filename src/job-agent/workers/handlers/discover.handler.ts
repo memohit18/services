@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import type PgBoss from 'pg-boss';
+import { htmlToPlainText } from '../../../common/utils/html-to-plain-text';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { PgBossService } from '../../../queue/pg-boss.service';
 import { JOB_AGENT_QUEUES } from '../../../queue/queue.constants';
@@ -199,9 +200,10 @@ export class DiscoverHandler {
     },
     listing: DiscoveredListing,
   ): Promise<string> {
+    const descriptionText = htmlToPlainText(listing.descriptionText);
     const eligibility = classifyEligibility({
       locationText: listing.locationText,
-      descriptionText: listing.descriptionText,
+      descriptionText,
       remoteOnly: true,
     });
 
@@ -225,7 +227,7 @@ export class DiscoverHandler {
           geoEligibility: eligibility.geoEligibility,
           geoNotes: eligibility.geoNotes,
           locationText: listing.locationText,
-          descriptionText: listing.descriptionText,
+          descriptionText,
           applyUrl: listing.applyUrl,
           sourceUrl: listing.sourceUrl,
           status:
@@ -238,7 +240,7 @@ export class DiscoverHandler {
           geoEligibility: eligibility.geoEligibility,
           geoNotes: eligibility.geoNotes,
           locationText: listing.locationText,
-          descriptionText: listing.descriptionText,
+          descriptionText,
           applyUrl: listing.applyUrl,
           sourceUrl: listing.sourceUrl,
         },
