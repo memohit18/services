@@ -194,11 +194,35 @@ export class GmailService {
     } catch (error) {
       const message =
         error instanceof Error ? error.message : 'Gmail connect failed';
-      this.logger.warn(`Gmail callback failed for ${userId}: ${message}`);
+      const googlePayload =
+        error &&
+        typeof error === 'object' &&
+        'response' in error &&
+        error.response &&
+        typeof error.response === 'object' &&
+        'data' in error.response
+          ? (error.response as { data?: { error?: string; error_description?: string } })
+              .data
+          : undefined;
+      const googleCode = googlePayload?.error;
+      const reason =
+        googleCode === 'invalid_client'
+          ? 'invalid_google_client_secret'
+          : googleCode === 'redirect_uri_mismatch'
+            ? 'redirect_uri_mismatch'
+            : googleCode === 'invalid_grant'
+              ? 'invalid_or_expired_code'
+              : 'token_exchange_failed';
+      this.logger.warn(
+        `Gmail callback failed for ${userId}: ${message}` +
+          (googlePayload?.error_description
+            ? ` (${googlePayload.error_description})`
+            : ''),
+      );
       return {
         redirectUrl: this.withQuery(successBase, {
           gmail: 'error',
-          reason: 'token_exchange_failed',
+          reason,
         }),
       };
     }
