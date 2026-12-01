@@ -3,6 +3,7 @@ export const JOB_AGENT_QUEUES = {
   pipeline: 'ja.pipeline',
   intel: 'ja.intel',
   prepare: 'ja.prepare',
+  agent: 'ja.agent',
   maintain: 'ja.maintain',
 } as const;
 

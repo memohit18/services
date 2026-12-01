@@ -50,6 +50,8 @@
     "@aws-sdk/s3-request-presigner": "^3.1073.0",
     "@cursor/sdk": "^1.0.18",
     "@google/genai": "^2.9.0",
+    "@langchain/core": "^1.5.1",
+    "@langchain/langgraph": "^1.7.5",
     "@nestjs/common": "^11.0.1",
     "@nestjs/config": "^4.0.4",
     "@nestjs/core": "^11.0.1",

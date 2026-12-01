@@ -5,6 +5,8 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { LlmService } from '../common/ai/llm.service';
+import { BACKGROUND_TASK_TYPES } from '../job-agent/job-agent.constants';
+import { BackgroundTasksService } from '../job-agent/tasks/tasks.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AgentRegistry } from './agent.registry';
 import {
@@ -23,6 +25,7 @@ export class AgentOrchestratorService {
     private readonly prisma: PrismaService,
     private readonly registry: AgentRegistry,
     private readonly llm: LlmService,
+    private readonly backgroundTasks: BackgroundTasksService,
   ) {}
 
   listDefinitions() {
@@ -163,23 +166,71 @@ export class AgentOrchestratorService {
         data: { status: STEP_STATUS.cancelled },
       });
     } else {
-      // Phase 10 foundation: approve the plan only. LangGraph/runtime is Phase 11.
       await this.prisma.agentExecution.update({
         where: { id: approval.executionId },
         data: {
           status: EXECUTION_STATUS.approved,
           approvedAt: new Date(),
           resultJson: {
-            note: 'Plan approved. Runtime orchestration deferred to Phase 11 (LangGraph). Domain services remain the only side-effect path.',
+            note: 'Plan approved. LangGraph runtime queued on ja.agent.',
           } as Prisma.InputJsonValue,
         },
       });
+      await this.enqueueAgentRun(userId, approval.executionId, 'run');
     }
 
     return {
       approval: updated,
       execution: await this.getExecution(userId, approval.executionId),
     };
+  }
+
+  async runExecution(userId: string, id: string) {
+    const execution = await this.requireOwned(userId, id);
+    if (
+      execution.status !== EXECUTION_STATUS.approved &&
+      execution.status !== EXECUTION_STATUS.failed
+    ) {
+      throw new BadRequestException(
+        `Cannot run execution in status ${execution.status}`,
+      );
+    }
+    const task = await this.enqueueAgentRun(
+      userId,
+      id,
+      execution.status === EXECUTION_STATUS.failed ? 'resume' : 'run',
+    );
+    return {
+      taskId: task.id,
+      execution: await this.getExecution(userId, id),
+    };
+  }
+
+  async resumeExecution(userId: string, id: string) {
+    const execution = await this.requireOwned(userId, id);
+    if (execution.status !== EXECUTION_STATUS.failed) {
+      throw new BadRequestException(
+        `Can only resume failed executions (got ${execution.status})`,
+      );
+    }
+    const task = await this.enqueueAgentRun(userId, id, 'resume');
+    return {
+      taskId: task.id,
+      execution: await this.getExecution(userId, id),
+    };
+  }
+
+  private enqueueAgentRun(
+    userId: string,
+    executionId: string,
+    mode: 'run' | 'resume',
+  ) {
+    return this.backgroundTasks.enqueueTask({
+      userId,
+      type: BACKGROUND_TASK_TYPES.agent,
+      payload: { executionId, mode },
+      idempotencyKey: `agent:${executionId}:${mode}:${Date.now()}`,
+    });
   }
 
   async cancelExecution(userId: string, id: string) {
@@ -283,7 +334,7 @@ export class AgentOrchestratorService {
             )
             .join('\n'),
           'Do not invent agents. Side-effect capabilities outreach.send and application.submit must requireApproval=true.',
-          'Keep 3-8 steps. Phase 10 is planning only — do not claim work already ran.',
+          'Keep 3-8 steps. Planning only here — runtime runs after human approval via LangGraph domain tools.',
           `instruction=${instruction}`,
         ].join('\n'),
       );
@@ -313,7 +364,7 @@ export class AgentOrchestratorService {
         steps,
         notes: [
           ...(raw.notes ?? []),
-          'Runtime orchestration reserved for Phase 11 (LangGraph).',
+          'After approval, LangGraph runs domain tools only (no auto send/submit).',
         ],
       };
     } catch {
@@ -347,7 +398,7 @@ export class AgentOrchestratorService {
       steps,
       notes: [
         'Deterministic plan (LLM unavailable or failed).',
-        'Runtime orchestration reserved for Phase 11 (LangGraph).',
+        'After approval, LangGraph runs domain tools only (no auto send/submit).',
         'Domain services remain the only allowed side-effect path.',
       ],
     };

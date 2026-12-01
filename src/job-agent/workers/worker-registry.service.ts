@@ -4,6 +4,7 @@ import { IntelHandler } from '../../company-intel/intel.handler';
 import { PgBossService } from '../../queue/pg-boss.service';
 import { JOB_AGENT_QUEUES } from '../../queue/queue.constants';
 import { BACKGROUND_TASK_TYPES } from '../job-agent.constants';
+import { AgentHandler } from './handlers/agent.handler';
 import { DiscoverHandler } from './handlers/discover.handler';
 import { MaintainHandler } from './handlers/maintain.handler';
 import { PipelineHandler } from './handlers/pipeline.handler';
@@ -21,6 +22,7 @@ export class WorkerRegistryService implements OnModuleInit {
     private readonly pipelineHandler: PipelineHandler,
     private readonly intelHandler: IntelHandler,
     private readonly prepareHandler: PrepareHandler,
+    private readonly agentHandler: AgentHandler,
   ) {}
 
   async onModuleInit() {
@@ -34,6 +36,7 @@ export class WorkerRegistryService implements OnModuleInit {
     await this.pipelineHandler.register(concurrency);
     await this.intelHandler.register(concurrency);
     await this.prepareHandler.register(concurrency);
+    await this.agentHandler.register(concurrency);
 
     const cron =
       this.configService.get<string>('jobAgent.maintainCron') ?? '*/15 * * * *';

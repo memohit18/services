@@ -43,7 +43,7 @@ export class AgentsController {
   @Post('executions')
   @ApiOperation({
     summary:
-      'Create an execution plan from an instruction (planning only; no LangGraph runtime yet)',
+      'Create an execution plan from an instruction (awaits approval before LangGraph run)',
   })
   create(
     @CurrentUser() user: CurrentUserPayload,
@@ -76,10 +76,37 @@ export class AgentsController {
       .then((data) => successResponse(data, 'Execution cancelled'));
   }
 
+  @Post('executions/:id/run')
+  @ApiOperation({
+    summary:
+      'Enqueue LangGraph runtime for an approved (or failed) execution via ja.agent',
+  })
+  run(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.orchestrator
+      .runExecution(user.userId, id)
+      .then((data) => successResponse(data, 'Agent run enqueued'));
+  }
+
+  @Post('executions/:id/resume')
+  @ApiOperation({
+    summary: 'Resume a failed agent execution (retries failed steps via ja.agent)',
+  })
+  resume(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.orchestrator
+      .resumeExecution(user.userId, id)
+      .then((data) => successResponse(data, 'Agent resume enqueued'));
+  }
+
   @Post('approvals/:id')
   @ApiOperation({
     summary:
-      'Approve or reject an execution plan. Phase 10 does not auto-run side effects after approval.',
+      'Approve or reject an execution plan. Approval queues LangGraph runtime on ja.agent (send/submit still gated).',
   })
   decideApproval(
     @CurrentUser() user: CurrentUserPayload,
@@ -92,7 +119,7 @@ export class AgentsController {
         successResponse(
           data,
           dto.decision === 'approved'
-            ? 'Plan approved (runtime deferred to Phase 11)'
+            ? 'Plan approved; LangGraph runtime queued'
             : 'Plan rejected',
         ),
       );
