@@ -13,8 +13,10 @@ import { UserProgressModule } from './user-progress/user-progress.module';
 import { RoadmapsModule } from './roadmaps/roadmaps.module';
 import { FitforgeModule } from './fitforge/fitforge.module';
 import { CareerModule } from './career/career.module';
+import { CompanyIntelModule } from './company-intel/company-intel.module';
 import { DesignModule } from './design/design.module';
 import { JobAgentModule } from './job-agent/job-agent.module';
+import { OutreachModule } from './outreach/outreach.module';
 import { PermissionsModule } from './permissions/permissions.module';
 import { QueueModule } from './queue/queue.module';
 import configuration from './config/configuration';
@@ -40,6 +42,8 @@ import configuration from './config/configuration';
     RoadmapsModule,
     CareerModule,
     JobAgentModule,
+    CompanyIntelModule,
+    OutreachModule,
     DesignModule,
     PermissionsModule,
     FitforgeModule,

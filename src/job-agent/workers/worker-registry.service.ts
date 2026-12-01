@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { IntelHandler } from '../../company-intel/intel.handler';
 import { PgBossService } from '../../queue/pg-boss.service';
 import { JOB_AGENT_QUEUES } from '../../queue/queue.constants';
 import { BACKGROUND_TASK_TYPES } from '../job-agent.constants';
@@ -17,6 +18,7 @@ export class WorkerRegistryService implements OnModuleInit {
     private readonly maintainHandler: MaintainHandler,
     private readonly discoverHandler: DiscoverHandler,
     private readonly pipelineHandler: PipelineHandler,
+    private readonly intelHandler: IntelHandler,
   ) {}
 
   async onModuleInit() {
@@ -28,6 +30,7 @@ export class WorkerRegistryService implements OnModuleInit {
     await this.maintainHandler.register(concurrency);
     await this.discoverHandler.register(concurrency);
     await this.pipelineHandler.register(concurrency);
+    await this.intelHandler.register(concurrency);
 
     const cron =
       this.configService.get<string>('jobAgent.maintainCron') ?? '*/15 * * * *';

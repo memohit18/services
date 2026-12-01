@@ -1,0 +1,336 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { LlmService } from '../common/ai/llm.service';
+import { PrismaService } from '../prisma/prisma.service';
+import { CreateOutreachDraftDto } from './dto/create-outreach-draft.dto';
+
+const STATUS = {
+  draft: 'draft',
+  awaitingApproval: 'awaiting_approval',
+  approved: 'approved',
+  sent: 'sent',
+  failed: 'failed',
+  cancelled: 'cancelled',
+} as const;
+
+@Injectable()
+export class OutreachService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly llm: LlmService,
+  ) {}
+
+  list(userId: string) {
+    return this.prisma.outreachDraft.findMany({
+      where: { userId },
+      orderBy: { updatedAt: 'desc' },
+      take: 50,
+      include: {
+        contact: true,
+        company: true,
+        events: {
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+        },
+      },
+    });
+  }
+
+  async get(userId: string, id: string) {
+    const draft = await this.prisma.outreachDraft.findFirst({
+      where: { id, userId },
+      include: {
+        contact: true,
+        company: true,
+        events: { orderBy: { createdAt: 'asc' } },
+      },
+    });
+    if (!draft) {
+      throw new NotFoundException('Outreach draft not found');
+    }
+    return draft;
+  }
+
+  async create(userId: string, dto: CreateOutreachDraftDto) {
+    const kind = dto.kind ?? 'job_specific';
+    if (kind === 'job_specific' && !dto.jobPostingId) {
+      throw new BadRequestException(
+        'jobPostingId is required for job_specific outreach',
+      );
+    }
+
+    let companyId = dto.companyId ?? null;
+    let contactId = dto.contactId ?? null;
+    let jobTitle = 'the role';
+    let companyName = 'your company';
+    let contactName = 'there';
+    let contactEmail: string | null = null;
+
+    if (dto.jobPostingId) {
+      const match = await this.prisma.jobMatch.findUnique({
+        where: {
+          userId_jobPostingId: {
+            userId,
+            jobPostingId: dto.jobPostingId,
+          },
+        },
+        include: { jobPosting: true },
+      });
+      if (!match) {
+        throw new NotFoundException('Job not found for user');
+      }
+      jobTitle = match.jobPosting.title;
+      companyName = match.jobPosting.companyName;
+      companyId = companyId ?? match.jobPosting.companyId;
+    }
+
+    if (contactId) {
+      const contact = await this.prisma.companyRecruitmentContact.findUnique({
+        where: { id: contactId },
+      });
+      if (!contact) {
+        throw new NotFoundException('Recruitment contact not found');
+      }
+      if (!contact.email) {
+        throw new BadRequestException(
+          'Contact has no email; cannot draft outreach',
+        );
+      }
+      contactName = contact.name || contact.title || 'there';
+      contactEmail = contact.email;
+      companyId = companyId ?? contact.companyId;
+    }
+
+    if (companyId) {
+      const company = await this.prisma.company.findUnique({
+        where: { id: companyId },
+      });
+      if (company) companyName = company.name;
+    }
+
+    const profile = await this.prisma.careerProfile.findUnique({
+      where: { userId },
+    });
+
+    const generated = await this.generateCopy({
+      kind,
+      jobTitle,
+      companyName,
+      contactName,
+      profileSummary: profile?.summary,
+      currentRole: profile?.currentRole,
+      subjectOverride: dto.subject,
+      bodyOverride: dto.body,
+    });
+
+    const cooldownKey = [
+      kind,
+      contactId ?? contactEmail ?? 'no-contact',
+      dto.jobPostingId ?? 'proactive',
+    ].join(':');
+
+    try {
+      const draft = await this.prisma.outreachDraft.create({
+        data: {
+          userId,
+          companyId,
+          contactId,
+          jobPostingId: dto.jobPostingId ?? null,
+          kind,
+          subject: generated.subject,
+          body: generated.body,
+          status: STATUS.draft,
+          cooldownKey,
+        },
+        include: { contact: true, company: true },
+      });
+
+      await this.addEvent(draft.id, null, STATUS.draft, 'Draft created');
+      return draft;
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException(
+          'An outreach draft already exists for this contact/job cooldown key',
+        );
+      }
+      throw error;
+    }
+  }
+
+  async submitForApproval(userId: string, id: string) {
+    const draft = await this.get(userId, id);
+    if (draft.status !== STATUS.draft && draft.status !== STATUS.failed) {
+      throw new BadRequestException(
+        `Cannot submit draft in status ${draft.status}`,
+      );
+    }
+    if (!draft.contactId) {
+      throw new BadRequestException(
+        'Attach a recruitment contact before requesting send approval',
+      );
+    }
+
+    const updated = await this.prisma.outreachDraft.update({
+      where: { id: draft.id },
+      data: { status: STATUS.awaitingApproval },
+      include: { contact: true, company: true },
+    });
+    await this.addEvent(
+      draft.id,
+      draft.status,
+      STATUS.awaitingApproval,
+      'Submitted for explicit user approval',
+    );
+    return updated;
+  }
+
+  /**
+   * Explicit approval gate. Does NOT send email until Gmail integration exists.
+   * Marks as approved and records that send is blocked pending Gmail OAuth.
+   */
+  async approveSend(userId: string, id: string) {
+    const draft = await this.get(userId, id);
+    if (draft.status !== STATUS.awaitingApproval) {
+      throw new BadRequestException(
+        'Draft must be awaiting_approval before approve-send',
+      );
+    }
+
+    const updated = await this.prisma.outreachDraft.update({
+      where: { id: draft.id },
+      data: {
+        status: STATUS.approved,
+        approvedAt: new Date(),
+        // Not marked sent — external send requires Gmail OAuth (later phase).
+      },
+      include: { contact: true, company: true },
+    });
+
+    await this.addEvent(
+      draft.id,
+      STATUS.awaitingApproval,
+      STATUS.approved,
+      'User approved send. Gmail delivery not connected yet — message was not externally sent.',
+      { sendDeferred: true, reason: 'gmail_oauth_pending' },
+    );
+
+    return {
+      ...updated,
+      sendDeferred: true,
+      sendDeferredReason: 'gmail_oauth_pending',
+    };
+  }
+
+  async cancel(userId: string, id: string) {
+    const draft = await this.get(userId, id);
+    if (draft.status === STATUS.sent) {
+      throw new BadRequestException('Cannot cancel a sent outreach');
+    }
+    const updated = await this.prisma.outreachDraft.update({
+      where: { id: draft.id },
+      data: { status: STATUS.cancelled },
+      include: { contact: true, company: true },
+    });
+    await this.addEvent(draft.id, draft.status, STATUS.cancelled, 'Cancelled');
+    return updated;
+  }
+
+  private async generateCopy(input: {
+    kind: string;
+    jobTitle: string;
+    companyName: string;
+    contactName: string;
+    profileSummary?: string | null;
+    currentRole?: string | null;
+    subjectOverride?: string;
+    bodyOverride?: string;
+  }) {
+    if (input.subjectOverride && input.bodyOverride) {
+      return {
+        subject: input.subjectOverride,
+        body: input.bodyOverride,
+      };
+    }
+
+    const fallbackSubject =
+      input.kind === 'proactive'
+        ? `Exploring opportunities at ${input.companyName}`
+        : `Interest in ${input.jobTitle} at ${input.companyName}`;
+
+    const fallbackBody = [
+      `Hi ${input.contactName},`,
+      '',
+      input.kind === 'proactive'
+        ? `I'm a ${input.currentRole || 'software engineer'} interested in opportunities on your team at ${input.companyName}.`
+        : `I'm writing regarding the ${input.jobTitle} role at ${input.companyName}.`,
+      '',
+      input.profileSummary
+        ? input.profileSummary.slice(0, 500)
+        : 'Happy to share more about my background if helpful.',
+      '',
+      'Best regards',
+    ].join('\n');
+
+    if (!this.llm.isConfigured()) {
+      return {
+        subject: input.subjectOverride || fallbackSubject,
+        body: input.bodyOverride || fallbackBody,
+      };
+    }
+
+    try {
+      const raw = await this.llm.generateJson<{
+        subject?: string;
+        body?: string;
+      }>(
+        [
+          'Draft a concise professional recruiter outreach email.',
+          'Return ONLY JSON with keys subject and body.',
+          'Do not invent facts. Keep under 180 words.',
+          `kind=${input.kind}`,
+          `jobTitle=${input.jobTitle}`,
+          `companyName=${input.companyName}`,
+          `contactName=${input.contactName}`,
+          `currentRole=${input.currentRole ?? ''}`,
+          `summary=${input.profileSummary ?? ''}`,
+        ].join('\n'),
+      );
+
+      return {
+        subject: input.subjectOverride || raw.subject || fallbackSubject,
+        body: input.bodyOverride || raw.body || fallbackBody,
+      };
+    } catch {
+      return {
+        subject: input.subjectOverride || fallbackSubject,
+        body: input.bodyOverride || fallbackBody,
+      };
+    }
+  }
+
+  private addEvent(
+    draftId: string,
+    fromStatus: string | null,
+    toStatus: string,
+    note: string,
+    dataJson?: Record<string, unknown>,
+  ) {
+    return this.prisma.outreachEvent.create({
+      data: {
+        draftId,
+        fromStatus,
+        toStatus,
+        note,
+        dataJson: dataJson as Prisma.InputJsonValue | undefined,
+      },
+    });
+  }
+}

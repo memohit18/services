@@ -68,5 +68,13 @@ export default () => ({
       10,
     ),
     maintainCron: process.env.JOB_AGENT_MAINTAIN_CRON ?? '*/15 * * * *',
+    intelCacheTtlHours: parseInt(
+      process.env.JOB_AGENT_INTEL_CACHE_TTL_HOURS ?? '24',
+      10,
+    ),
+    providerDailyLimit: parseInt(
+      process.env.JOB_AGENT_PROVIDER_DAILY_LIMIT ?? '50',
+      10,
+    ),
   },
 });
