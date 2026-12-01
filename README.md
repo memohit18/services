@@ -7,6 +7,8 @@ A [NestJS](https://nestjs.com/) backend for the coding platform and **FitForge A
 
 Authentication is handled by **auth-service** (`http://localhost:3302`). This service only validates JWT access tokens and loads users from PostgreSQL.
 
+**Job Agent (Career):** status + done/next roadmap live in [`docs/job-agent/README.md`](docs/job-agent/README.md). Start the next slice from [`docs/job-agent/NEXT_PLAN.md`](docs/job-agent/NEXT_PLAN.md). Users connect their own Gmail under Career → Outreach (send-as-you).
+
 ---
 
 ## FitForge AI APIs
