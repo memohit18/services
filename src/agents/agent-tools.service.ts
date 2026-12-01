@@ -1,6 +1,4 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { CareerProfileService } from '../career/profile/profile.service';
-import { ResumeService } from '../career/resume/resume.service';
 import { CompanyIntelService } from '../company-intel/company-intel.service';
 import { ApplicationsService } from '../job-agent/applications/applications.service';
 import { JobsService } from '../job-agent/jobs/jobs.service';
@@ -21,8 +19,6 @@ export class AgentToolsService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly profile: CareerProfileService,
-    private readonly resumes: ResumeService,
     private readonly sources: SourcesService,
     private readonly jobs: JobsService,
     private readonly companyIntel: CompanyIntelService,
@@ -57,23 +53,26 @@ export class AgentToolsService {
   }
 
   private async career(ctx: AgentToolContext) {
-    try {
-      const profile = await this.profile.get(ctx.userId);
-      const result = {
-        currentRole: profile.currentRole ?? null,
-        city: profile.city ?? null,
-        country: profile.country ?? null,
-        summary: profile.summary?.slice(0, 400) ?? null,
-        // Never expose current employer into agent workspace outputs.
-        hasProfile: true,
-      };
-      ctx.shared.career = result;
-      return result;
-    } catch {
-      const result = { hasProfile: false };
-      ctx.shared.career = result;
-      return result;
-    }
+    // Prisma-only so the worker does not import CareerModule/Uploads/R2.
+    const profile = await this.prisma.careerProfile.findUnique({
+      where: { userId: ctx.userId },
+      select: {
+        currentRole: true,
+        city: true,
+        country: true,
+        summary: true,
+      },
+    });
+    const result = {
+      currentRole: profile?.currentRole ?? null,
+      city: profile?.city ?? null,
+      country: profile?.country ?? null,
+      summary: profile?.summary?.slice(0, 400) ?? null,
+      // Never expose current employer into agent workspace outputs.
+      hasProfile: Boolean(profile),
+    };
+    ctx.shared.career = result;
+    return result;
   }
 
   private async discovery(ctx: AgentToolContext) {
@@ -199,7 +198,16 @@ export class AgentToolsService {
   }
 
   private async resume(ctx: AgentToolContext) {
-    const resumes = await this.resumes.list(ctx.userId);
+    const resumes = await this.prisma.resume.findMany({
+      where: { userId: ctx.userId },
+      orderBy: [{ isDefault: 'desc' }, { version: 'desc' }],
+      select: {
+        id: true,
+        title: true,
+        version: true,
+        isDefault: true,
+      },
+    });
     const defaultResume =
       resumes.find((item) => item.isDefault) ?? resumes[0] ?? null;
     const result = {

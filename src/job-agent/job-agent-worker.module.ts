@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { AgentsModule } from '../agents/agents.module';
+import { AgentsRuntimeModule } from '../agents/agents-runtime.module';
 import { CompanyIntelModule } from '../company-intel/company-intel.module';
 import { JobAgentModule } from './job-agent.module';
 import { AgentHandler } from './workers/handlers/agent.handler';
@@ -10,7 +10,7 @@ import { PrepareHandler } from './workers/handlers/prepare.handler';
 import { WorkerRegistryService } from './workers/worker-registry.service';
 
 @Module({
-  imports: [JobAgentModule, CompanyIntelModule, AgentsModule],
+  imports: [JobAgentModule, CompanyIntelModule, AgentsRuntimeModule],
   providers: [
     MaintainHandler,
     DiscoverHandler,

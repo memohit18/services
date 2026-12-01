@@ -50,14 +50,13 @@ type AgentGraphStateType = typeof AgentGraphState.State;
 export class AgentRuntimeService {
   private readonly logger = new Logger(AgentRuntimeService.name);
   private readonly checkpointer = new MemorySaver();
-  private readonly graph;
+  private compiledGraph: ReturnType<AgentRuntimeService['buildGraph']> | null =
+    null;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly tools: AgentToolsService,
-  ) {
-    this.graph = this.buildGraph();
-  }
+  ) {}
 
   async runExecution(executionId: string): Promise<{
     status: string;
@@ -105,7 +104,8 @@ export class AgentRuntimeService {
             .shared as Record<string, unknown>)
         : {};
 
-    const result = await this.graph.invoke(
+    const graph = this.getGraph();
+    const result = await graph.invoke(
       {
         executionId,
         userId: execution.userId,
@@ -128,6 +128,13 @@ export class AgentRuntimeService {
       log: result.log,
       error: result.lastError,
     };
+  }
+
+  private getGraph() {
+    if (!this.compiledGraph) {
+      this.compiledGraph = this.buildGraph();
+    }
+    return this.compiledGraph;
   }
 
   private buildGraph() {
