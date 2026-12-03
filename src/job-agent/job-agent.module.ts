@@ -17,6 +17,7 @@ import { NormalizeService } from './pipelines/normalize.service';
 import { PipelineService } from './pipelines/pipeline.service';
 import { SourcesController } from './sources/sources.controller';
 import { SourcesService } from './sources/sources.service';
+import { DiscoveryPulseService } from './discovery/discovery-pulse.service';
 import { BackgroundTasksController } from './tasks/tasks.controller';
 import { BackgroundTasksService } from './tasks/tasks.service';
 
@@ -44,6 +45,7 @@ import { BackgroundTasksService } from './tasks/tasks.service';
     ConnectorRegistry,
     ChannelResolveService,
     ApplicationsService,
+    DiscoveryPulseService,
   ],
   exports: [
     BackgroundTasksService,
@@ -55,6 +57,7 @@ import { BackgroundTasksService } from './tasks/tasks.service';
     ConnectorRegistry,
     ChannelResolveService,
     ApplicationsService,
+    DiscoveryPulseService,
   ],
 })
 export class JobAgentModule {}

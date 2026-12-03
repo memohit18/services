@@ -8,6 +8,11 @@ import { JOB_AGENT_QUEUES } from '../../../queue/queue.constants';
 import { ConnectorRegistry } from '../../connectors/connector.registry';
 import type { DiscoveredListing } from '../../connectors/connector.types';
 import {
+  summarizeValidationReasons,
+  validateListingForFeed,
+} from '../../connectors/gmail-alerts.validate';
+import { DiscoveryPulseService } from '../../discovery/discovery-pulse.service';
+import {
   classifyForUser,
   loadUserEligibilityContext,
   type UserEligibilityContext,
@@ -38,6 +43,7 @@ export class DiscoverHandler {
     private readonly prisma: PrismaService,
     private readonly connectors: ConnectorRegistry,
     private readonly pipeline: PipelineService,
+    private readonly discoveryPulse: DiscoveryPulseService,
   ) {}
 
   async register(concurrency: number) {
@@ -117,8 +123,21 @@ export class DiscoverHandler {
       );
 
       let upserted = 0;
+      let rejected = 0;
+      const rejectionReasons: string[] = [];
       const postingIds: string[] = [];
       for (const listing of syncResult.listings) {
+        // Final double-check before Jobs feed / pipeline enqueue.
+        const gate = validateListingForFeed(listing);
+        if (!gate.ok) {
+          rejected += 1;
+          rejectionReasons.push(gate.reason);
+          this.logger.warn(
+            `Feed validation rejected listing title="${listing.title}" reason=${gate.reason}`,
+          );
+          continue;
+        }
+
         const postingId = await this.upsertListing(
           connection,
           listing,
@@ -127,6 +146,15 @@ export class DiscoverHandler {
         postingIds.push(postingId);
         upserted += 1;
       }
+
+      const reasonCounts = summarizeValidationReasons(rejectionReasons);
+      this.discoveryPulse.recordValidation({
+        sourceKey: connection.sourceDefinition.key,
+        fetched: syncResult.listings.length,
+        accepted: upserted,
+        rejected,
+        reasons: reasonCounts,
+      });
 
       for (const postingId of postingIds) {
         await this.pipeline.enqueueAfterDiscover({
@@ -164,7 +192,10 @@ export class DiscoverHandler {
         pagesFetched: syncResult.pagesFetched,
         listingsFetched: syncResult.listings.length,
         listingsUpserted: upserted,
+        listingsRejected: rejected,
+        rejectionReasons: reasonCounts,
         pipelineEnqueued: postingIds.length,
+        validationGate: true,
       };
 
       await this.tasks.markSucceeded({

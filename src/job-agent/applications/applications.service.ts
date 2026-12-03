@@ -6,6 +6,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { LlmService } from '../../common/ai/llm.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { DiscoveryPulseService } from '../discovery/discovery-pulse.service';
 import { BACKGROUND_TASK_TYPES } from '../job-agent.constants';
 import { BackgroundTasksService } from '../tasks/tasks.service';
 import { ChannelResolveService } from './channel-resolve.service';
@@ -30,6 +31,7 @@ export class ApplicationsService {
     private readonly channelResolve: ChannelResolveService,
     private readonly tasks: BackgroundTasksService,
     private readonly llm: LlmService,
+    private readonly discoveryPulse: DiscoveryPulseService,
   ) {}
 
   list(userId: string) {
@@ -487,6 +489,7 @@ export class ApplicationsService {
       return { answers: fallbackAnswers, coverLetter: fallbackCover };
     }
 
+    this.discoveryPulse.beginAiWork('application_writer');
     try {
       const raw = await this.llm.generateJson<{
         answers?: Record<string, string>;
@@ -513,6 +516,11 @@ export class ApplicationsService {
           .join('\n'),
       );
 
+      this.discoveryPulse.setAiProviderModel(
+        this.llm.getLastUsedProvider(),
+        this.llm.getLastUsedModel(),
+      );
+
       const answers: Record<string, string> = {
         ...fallbackAnswers,
         ...(raw.answers ?? {}),
@@ -533,6 +541,11 @@ export class ApplicationsService {
       };
     } catch {
       return { answers: fallbackAnswers, coverLetter: fallbackCover };
+    } finally {
+      this.discoveryPulse.endAiWork({
+        provider: this.llm.getLastUsedProvider(),
+        model: this.llm.getLastUsedModel(),
+      });
     }
   }
 

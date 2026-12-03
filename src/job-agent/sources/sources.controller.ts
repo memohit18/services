@@ -16,6 +16,7 @@ import {
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import type { CurrentUserPayload } from '../../common/decorators/current-user.decorator';
 import { successResponse } from '../../common/utils/api-response';
+import { DiscoveryPulseService } from '../discovery/discovery-pulse.service';
 import { CreateSourceConnectionDto } from './dto/create-source-connection.dto';
 import { UpdateSourceConnectionDto } from './dto/update-source-connection.dto';
 import { SourcesService } from './sources.service';
@@ -24,7 +25,19 @@ import { SourcesService } from './sources.service';
 @ApiBearerAuth()
 @Controller('job-agent')
 export class SourcesController {
-  constructor(private readonly sourcesService: SourcesService) {}
+  constructor(
+    private readonly sourcesService: SourcesService,
+    private readonly discoveryPulse: DiscoveryPulseService,
+  ) {}
+
+  @Get('discovery/pulse')
+  @ApiOperation({
+    summary:
+      'Live Discovery pulse — active AI worker + last feed-validation gate',
+  })
+  getDiscoveryPulse() {
+    return successResponse(this.discoveryPulse.getPulse());
+  }
 
   @Get('source-definitions')
   @ApiOperation({ summary: 'List global job source definitions' })

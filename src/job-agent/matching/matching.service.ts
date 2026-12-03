@@ -8,6 +8,7 @@ import {
   isCtaOrChromeText,
   isGarbageJobTitle,
 } from '../connectors/gmail-alerts.quality';
+import { DiscoveryPulseService } from '../discovery/discovery-pulse.service';
 import { classifyEligibility } from '../pipelines/eligibility.util';
 import { buildMatchPrompt, MatchLlmSchema } from './match.schema';
 
@@ -30,6 +31,7 @@ export class MatchingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly llm: LlmService,
+    private readonly discoveryPulse: DiscoveryPulseService,
   ) {}
 
   async matchForUser(userId: string, jobPostingId: string) {
@@ -234,6 +236,7 @@ export class MatchingService {
       : `Deterministic score ${deterministicScore}`;
 
     if (!hardRejected && this.llm.isConfigured()) {
+      this.discoveryPulse.beginAiWork('match_scorer');
       try {
         const raw = await this.llm.generateJson<unknown>(
           buildMatchPrompt({
@@ -270,6 +273,11 @@ export class MatchingService {
           }),
         );
 
+        this.discoveryPulse.setAiProviderModel(
+          this.llm.getLastUsedProvider(),
+          this.llm.getLastUsedModel(),
+        );
+
         const parsed = MatchLlmSchema.safeParse(raw);
         if (parsed.success) {
           // Soft score can refine only; hard rejects stay skip/0 above.
@@ -285,6 +293,11 @@ export class MatchingService {
             error instanceof Error ? error.message : String(error)
           }`,
         );
+      } finally {
+        this.discoveryPulse.endAiWork({
+          provider: this.llm.getLastUsedProvider(),
+          model: this.llm.getLastUsedModel(),
+        });
       }
     }
 

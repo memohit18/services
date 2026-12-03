@@ -39,3 +39,6 @@ lerna-debug.log*
 .env
 .env.local
 .env.*.local
+
+# runtime pulse (API + worker shared state)
+.data/

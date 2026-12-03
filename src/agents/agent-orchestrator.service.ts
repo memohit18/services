@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { LlmService } from '../common/ai/llm.service';
+import { DiscoveryPulseService } from '../job-agent/discovery/discovery-pulse.service';
 import { BACKGROUND_TASK_TYPES } from '../job-agent/job-agent.constants';
 import { BackgroundTasksService } from '../job-agent/tasks/tasks.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -26,6 +27,7 @@ export class AgentOrchestratorService {
     private readonly registry: AgentRegistry,
     private readonly llm: LlmService,
     private readonly backgroundTasks: BackgroundTasksService,
+    private readonly discoveryPulse: DiscoveryPulseService,
   ) {}
 
   listDefinitions() {
@@ -310,6 +312,7 @@ export class AgentOrchestratorService {
       return fallback;
     }
 
+    this.discoveryPulse.beginAiWork('agent_runtime');
     try {
       const raw = await this.llm.generateJson<{
         summary?: string;
@@ -337,6 +340,11 @@ export class AgentOrchestratorService {
           'Keep 3-8 steps. Planning only here — runtime runs after human approval via LangGraph domain tools.',
           `instruction=${instruction}`,
         ].join('\n'),
+      );
+
+      this.discoveryPulse.setAiProviderModel(
+        this.llm.getLastUsedProvider(),
+        this.llm.getLastUsedModel(),
       );
 
       const steps: PlannedStep[] = (raw.steps ?? [])
@@ -369,6 +377,11 @@ export class AgentOrchestratorService {
       };
     } catch {
       return fallback;
+    } finally {
+      this.discoveryPulse.endAiWork({
+        provider: this.llm.getLastUsedProvider(),
+        model: this.llm.getLastUsedModel(),
+      });
     }
   }
 
