@@ -1,15 +1,20 @@
 import type { DiscoveredListing } from './connector.types';
 import {
-  extractFieldsFromContext,
-  extractFieldsFromUrl,
-  mergeExtractedFields,
-} from './gmail-alerts.extract';
+  isValidJobCard,
+  parseJobCardsFromMessage,
+} from './gmail-alerts.cards';
 import {
   isDigestAggregateTitle,
   isDigestAlertMessage,
 } from './gmail-alerts.digest';
 import {
+  extractFieldsFromContext,
+  extractFieldsFromUrl,
+  mergeExtractedFields,
+} from './gmail-alerts.extract';
+import {
   isCtaOrChromeText,
+  isGarbageJobTitle,
   isTrackingOrOpaqueJobUrl,
   isUsableCompanyName,
   isUsableJobTitle,
@@ -36,16 +41,56 @@ export function parseJobAlertMessages(
   const byExternalId = new Map<string, DiscoveredListing>();
 
   for (const message of messages) {
-    // Invite / alert mail only — preference chrome is skipped.
     if (!isJobInviteOrAlertMessage(message)) continue;
 
     const digest = isDigestAlertMessage(message);
-    const haystack = [message.subject, message.snippet, message.bodyText]
+    const body = message.bodyText || '';
+
+    // 1) Preferred path: structured job cards (Wellfound photo-list emails, etc.)
+    const cards = parseJobCardsFromMessage({
+      subject: message.subject,
+      from: message.from,
+      bodyText: body,
+    }).filter(isValidJobCard);
+
+    if (cards.length > 0) {
+      for (const card of cards) {
+        const externalId = `gmail:${stableUrlKey(card.applyUrl)}`;
+        if (byExternalId.has(externalId)) continue;
+        byExternalId.set(externalId, {
+          externalId,
+          title: card.title,
+          companyName: card.companyName,
+          locationText: card.locationText,
+          descriptionText: card.descriptionText,
+          applyUrl: card.applyUrl,
+          sourceUrl: card.sourceUrl,
+          employmentType: card.employmentType,
+          remoteClass: card.remoteClass,
+          payload: {
+            gmailMessageId: message.id,
+            from: message.from,
+            subject: message.subject,
+            internalDate: message.internalDate,
+            extractedUrl: card.applyUrl,
+            digest,
+            invite: true,
+            board: card.board,
+            remoteClass: card.remoteClass,
+            salaryText: card.salaryText,
+            parsedVia: 'job_card',
+            validated: true,
+          },
+        });
+      }
+      continue;
+    }
+
+    // 2) Fallback: URL-anchored extraction when cards couldn't be split.
+    const haystack = [message.subject, message.snippet, body]
       .filter(Boolean)
       .join('\n');
     const urls = extractJobUrls(haystack, { digest });
-
-    // Require a real job URL — never invent postings from subject/CTA alone.
     if (urls.length === 0) continue;
 
     const limit = digest ? MAX_DIGEST_URLS : MAX_SINGLE_URLS;
@@ -58,7 +103,7 @@ export function parseJobAlertMessages(
 
       const fromUrl = extractFieldsFromUrl(url);
       const fromContext = extractFieldsFromContext({
-        body: message.bodyText || haystack,
+        body: body || haystack,
         url,
         subject: message.subject,
         from: message.from,
@@ -75,14 +120,19 @@ export function parseJobAlertMessages(
         title = cleanTitle(message.subject);
       }
 
-      if (!title || !isUsableJobTitle(title)) continue;
+      if (!title || !isUsableJobTitle(title) || isGarbageJobTitle(title)) {
+        continue;
+      }
       if (isDigestAggregateTitle(title) || isCtaOrChromeText(title)) continue;
 
       const companyName =
         (fields.companyName && isUsableCompanyName(fields.companyName)
           ? fields.companyName
-          : null) ||
-        guessCompany(message.from, title || message.subject);
+          : null) || guessCompany(message.from, title || message.subject);
+
+      // Validation gate: must have real apply URL + usable title; reject
+      // incomplete "Senior"/chrome cards that would pollute the feed.
+      if (!isValidListing({ title, companyName, applyUrl: url })) continue;
 
       const locationText = fields.locationText;
       const remoteClass = fields.remoteClass;
@@ -94,9 +144,8 @@ export function parseJobAlertMessages(
         remoteClass,
         employmentType,
         blurb: fields.descriptionBlurb,
+        applyUrl: url,
         from: message.from,
-        subject: message.subject,
-        digest,
         board: fields.board,
       });
 
@@ -120,12 +169,30 @@ export function parseJobAlertMessages(
           invite: true,
           board: fields.board,
           remoteClass,
+          parsedVia: 'url_fallback',
+          validated: true,
         },
       });
     }
   }
 
   return [...byExternalId.values()];
+}
+
+function isValidListing(input: {
+  title: string;
+  companyName: string;
+  applyUrl: string;
+}): boolean {
+  if (!input.applyUrl || isTrackingOrOpaqueJobUrl(input.applyUrl)) return false;
+  if (!isUsableJobTitle(input.title) || isGarbageJobTitle(input.title)) {
+    return false;
+  }
+  if (isCtaOrChromeText(input.title)) return false;
+  if (/^(senior|junior|staff|principal|lead)$/i.test(input.title.trim())) {
+    return false;
+  }
+  return true;
 }
 
 function buildListingDescription(input: {
@@ -135,11 +202,29 @@ function buildListingDescription(input: {
   remoteClass: string | null;
   employmentType: string | null;
   blurb: string | null;
+  applyUrl: string;
   from: string;
-  subject: string;
-  digest: boolean;
   board: string | null;
 }): string {
+  // Keep description tight — never dump the whole invite email.
+  const blurb = (input.blurb || '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => {
+      if (!line) return false;
+      if (isCtaOrChromeText(line)) return false;
+      if (
+        /\b(hi\s+\w+|i'?ve found|ready to interview|open to offers|closed to offers|unsubscribe|manage email)\b/i.test(
+          line,
+        )
+      ) {
+        return false;
+      }
+      return true;
+    })
+    .slice(0, 4)
+    .join('\n');
+
   return [
     input.title,
     input.companyName !== 'Unknown company'
@@ -151,18 +236,14 @@ function buildListingDescription(input: {
       ? `Employment: ${input.employmentType.replace(/_/g, ' ')}`
       : null,
     input.board ? `Board: ${input.board}` : null,
-    input.blurb,
-    `Source email: ${input.from}`,
-    input.digest
-      ? `Digest: ${cleanTitle(input.subject)}`
-      : cleanTitle(input.subject),
+    blurb || null,
+    `Apply: ${input.applyUrl}`,
   ]
     .filter(Boolean)
     .join('\n')
-    .slice(0, 4000);
+    .slice(0, 2500);
 }
 
-/** Restrict parsing to job invite / alert emails (not preference chrome). */
 function isJobInviteOrAlertMessage(message: GmailDiscoveryMessage): boolean {
   const subject = message.subject || '';
   const from = message.from || '';
@@ -185,7 +266,7 @@ function isJobInviteOrAlertMessage(message: GmailDiscoveryMessage): boolean {
       from,
     );
   const inviteSnippet =
-    /\b(job alert|view job|apply|new role|hiring for|invited you|open role)\b/i.test(
+    /\b(job alert|view job|apply|new role|hiring for|invited you|open role|i'?ve found \d+ new jobs)\b/i.test(
       snippet,
     );
 

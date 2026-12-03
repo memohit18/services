@@ -69,17 +69,18 @@ export class JobsService {
       }),
     ]);
 
-    // Hide digest wrappers, CTA chrome, and opaque tracking-token titles.
+    // Hide digest wrappers, CTA chrome, seniority-only, and opaque titles.
     const items = matches
       .filter((match) => {
         const title = match.jobPosting.title;
         const company = match.jobPosting.companyName;
-        return (
-          !isDigestAggregateTitle(title) &&
-          !isGarbageJobTitle(title) &&
-          !isCtaOrChromeText(title) &&
-          !isCtaOrChromeText(company)
-        );
+        if (isDigestAggregateTitle(title)) return false;
+        if (isGarbageJobTitle(title) || isCtaOrChromeText(title)) return false;
+        if (isCtaOrChromeText(company)) return false;
+        if (/^(senior|junior|staff|principal|lead)$/i.test(title.trim())) {
+          return false;
+        }
+        return true;
       })
       .map((match) => withPlainDescription(match));
 

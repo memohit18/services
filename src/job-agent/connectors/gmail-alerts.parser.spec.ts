@@ -103,6 +103,70 @@ describe('gmail-alerts digest handling', () => {
     expect(listings).toHaveLength(0);
   });
 
+  it('rejects seniority-only broken titles', () => {
+    expect(isGarbageJobTitle('Senior')).toBe(true);
+    expect(isUsableJobTitle('Senior')).toBe(false);
+    expect(isUsableJobTitle('Senior Backend Engineer')).toBe(true);
+  });
+
+  it('splits Wellfound photo-list digests into separate validated jobs with source URLs', () => {
+    const listings = parseJobAlertMessages([
+      {
+        id: 'm9',
+        threadId: null,
+        subject: 'New jobs: Full Stack Developer at Steinn Labs and 1 more jobs',
+        from: 'jobs@wellfound.com',
+        snippet: "Hi Mohit! I've found 2 new jobs that might interest you!",
+        bodyText: [
+          "Hi Mohit! I've found 2 new jobs that might interest you!",
+          'Ready to Interview Open to offers Closed to Offers',
+          'Full Stack Developer',
+          'Steinn Labs / 11-50 Employees',
+          '₹5L—₹13L | Remote only, India | 3 years of exp | Full-time',
+          'Actively Hiring',
+          'Learn More',
+          'https://wellfound.com/jobs/5149742-full-stack-developer?from=email',
+          'Senior Backend Engineer - Java',
+          'LearnTube.ai (backed by Google) / 11-50 Employees',
+          '₹25L—₹35L | Onsite or remote, Mumbai, Remote (India) | 3 years of exp | Full-time',
+          'Learn More',
+          'https://wellfound.com/jobs/5149801-senior-backend-engineer-java?from=email',
+          'Not finding what you had in mind? Try updating your preferences',
+          'unsubscribe',
+          'manage email preferences',
+          'https://wellfound.com/unsubscribe',
+        ].join('\n'),
+        internalDate: Date.now(),
+      },
+    ]);
+
+    expect(listings.length).toBe(2);
+    expect(listings.map((item) => item.title)).toEqual(
+      expect.arrayContaining([
+        'Full Stack Developer',
+        expect.stringMatching(/Senior Backend Engineer/i),
+      ]),
+    );
+    expect(listings.map((item) => item.companyName)).toEqual(
+      expect.arrayContaining(['Steinn Labs', expect.stringMatching(/LearnTube/i)]),
+    );
+    expect(listings.every((item) => item.applyUrl?.includes('wellfound.com/jobs/'))).toBe(
+      true,
+    );
+    expect(listings.every((item) => item.descriptionText?.includes('Apply:'))).toBe(
+      true,
+    );
+    expect(
+      listings.every(
+        (item) =>
+          !/Ready to Interview|unsubscribe|Hi Mohit/i.test(
+            item.descriptionText || '',
+          ),
+      ),
+    ).toBe(true);
+    expect(listings.some((item) => item.remoteClass === 'remote')).toBe(true);
+  });
+
   it('names Wellfound invite jobs from the URL slug, not Learn More CTA', () => {
     const listings = parseJobAlertMessages([
       {

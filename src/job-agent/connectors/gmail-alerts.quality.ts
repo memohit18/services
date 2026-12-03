@@ -31,8 +31,20 @@ export function isGarbageJobTitle(title: string | null | undefined): boolean {
   if (value.length < 3) return true;
   if (isCtaOrChromeText(value)) return true;
 
-  // Real role copy always wins (after CTA check).
-  if (ROLE_WORD_RE.test(value)) return false;
+  // Seniority adjectives alone are not roles ("Senior" from a broken parse).
+  if (
+    /^(senior|junior|staff|principal|lead|mid|mid-level|entry|entry-level)$/i.test(
+      value,
+    )
+  ) {
+    return true;
+  }
+
+  // Real role copy always wins (after CTA / seniority-only check).
+  if (ROLE_WORD_RE.test(value) && value.split(/\s+/).length >= 2) return false;
+  if (ROLE_WORD_RE.test(value) && !/^(senior|junior|staff|principal|lead)$/i.test(value)) {
+    return false;
+  }
   if (/\bat\s+[A-Za-z]/i.test(value)) return false;
 
   const compact = value.replace(/\s+/g, '');
@@ -90,7 +102,19 @@ export function isUsableJobTitle(title: string | null | undefined): boolean {
   if (!value || isGarbageJobTitle(value) || isCtaOrChromeText(value)) {
     return false;
   }
-  if (ROLE_WORD_RE.test(value)) return true;
+  // Require a concrete role phrase — not a lone seniority word.
+  if (/^(senior|junior|staff|principal|lead)$/i.test(value)) return false;
+  if (ROLE_WORD_RE.test(value) && value.split(/\s+/).filter(Boolean).length >= 2) {
+    return true;
+  }
+  if (
+    ROLE_WORD_RE.test(value) &&
+    !/^(senior|junior|staff|principal|lead|product|data|mobile|security|support|ops|research)$/i.test(
+      value,
+    )
+  ) {
+    return true;
+  }
   if (/\bat\s+[A-Z]/i.test(value)) return true;
   const words = value.split(/\s+/).filter(Boolean);
   if (

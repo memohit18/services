@@ -593,13 +593,24 @@ function extractBodyText(payload?: GmailPayloadPart): string {
     .map(decodeGmailBody)
     .filter(Boolean)
     .join('\n');
-  // Preserve href targets before tag strip — weekly digests are often HTML-only
-  // and otherwise become a single subject-only "job" with no apply links.
+  // Keep block structure + link targets so Wellfound-style job cards can be split
+  // into title / company / meta / apply URL instead of one flattened blob.
   return html
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>/gi, ' $1 ')
-    .replace(/<a\b[^>]*\bhref\s*=\s*([^\s>]+)[^>]*>/gi, ' $1 ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|tr|li|h[1-6]|table|section|article)>/gi, '\n')
+    .replace(
+      /<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
+      (_full, href: string, label: string) => {
+        const text = String(label)
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        return `\n${text}\n${href}\n`;
+      },
+    )
+    .replace(/<a\b[^>]*\bhref\s*=\s*([^\s>]+)[^>]*>/gi, '\n$1\n')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/g, ' ')
     .replace(/&amp;/g, '&')
@@ -608,7 +619,9 @@ function extractBodyText(payload?: GmailPayloadPart): string {
     .replace(/&#(\d+);/g, (_, code: string) =>
       String.fromCharCode(Number(code)),
     )
-    .replace(/\s+/g, ' ')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]{2,}/g, ' ')
     .trim();
 }
 

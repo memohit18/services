@@ -354,15 +354,23 @@ export function inferRemoteClass(
   const haystack = `${locationText ?? ''}\n${description ?? ''}`.toLowerCase();
   if (!haystack.trim()) return null;
   if (/\bhybrid\b/.test(haystack)) return 'hybrid';
-  if (/\bon[\s-]?site\b|\bin[\s-]?office\b|\bin office\b/.test(haystack)) {
-    return 'onsite';
-  }
+  // Wellfound-style "Onsite or remote" is flexible — treat as remote-capable.
   if (
-    /\bremote\b|\bwfh\b|\bwork from (home|anywhere)\b|\bdistributed\b/.test(
+    /\bon[\s-]?site\s+or\s+remote\b|\bremote\s+or\s+on[\s-]?site\b|\bremote\s*\/\s*on[\s-]?site\b/.test(
       haystack,
     )
   ) {
     return 'remote';
+  }
+  if (
+    /\bremote\b|\bwfh\b|\bwork from (home|anywhere)\b|\bdistributed\b|\bremote only\b/.test(
+      haystack,
+    )
+  ) {
+    return 'remote';
+  }
+  if (/\bon[\s-]?site\b|\bin[\s-]?office\b|\bin office\b/.test(haystack)) {
+    return 'onsite';
   }
   return null;
 }
