@@ -54,7 +54,8 @@ export class OutreachController {
 
   @Post('gmail/connect')
   @ApiOperation({
-    summary: 'Start Gmail OAuth (same Google client as login + gmail.send)',
+    summary:
+      'Start Gmail OAuth (same Google client as login + gmail.send + gmail.readonly)',
   })
   gmailConnect(@CurrentUser() user: CurrentUserPayload) {
     return successResponse(

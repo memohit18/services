@@ -14,7 +14,7 @@ For the next implementation slice, read [`NEXT_PLAN.md`](./NEXT_PLAN.md).
 |------:|------|-------|
 | 1 | Career Profile foundation | Profile, prefs, experience/skills/education/projects, resumes |
 | 2 | Queue + worker (pg-boss) | `ja.*` queues, `services-worker`, background tasks UI |
-| 3 | Automated discovery | Source registry + connectors (manual / Greenhouse / Lever / Ashby / Adzuna). Gmail **job-alert ingestion** not fully live |
+| 3 | Automated discovery | Source registry + connectors (manual / Greenhouse / Lever / Ashby / **gmail_alerts**) |
 | 4 | Company / ATS discovery | ATS connectors + channel resolve. Full employer-page crawl still thin |
 | 5 | Normalize + validate | Fingerprint dedupe, remote/India eligibility, validation runs |
 | 6 | AI matching | Scored feed + LLM rationale |
@@ -41,12 +41,18 @@ For the next implementation slice, read [`NEXT_PLAN.md`](./NEXT_PLAN.md).
 Prioritized candidates (see [`NEXT_PLAN.md`](./NEXT_PLAN.md) for the active slice):
 
 1. **Durable LangGraph checkpointer** — replace `MemorySaver` with Postgres (or equivalent) so agent threads survive restarts  
-2. **Gmail job-alert ingestion** — finish Phase 3 gap: parse user mail alerts into discovery  
-3. **Deeper career-page discovery** — expand employer-page / ATS coverage beyond current connectors  
-4. **Application submit adapters** — still no auto-submit; optional gated adapters later  
-5. **Outreach polish** — follow-ups, reply tracking, richer event timeline  
-6. **Google OAuth production verification** — required before non-test users can Connect Gmail at scale  
-7. **Optional Apollo (or similar) people-data** — intel enrichment behind daily budget (key may exist; fetch unused until enabled)
+2. **Deeper career-page discovery** — expand employer-page / ATS coverage beyond current connectors  
+3. **Application submit adapters** — still no auto-submit; optional gated adapters later  
+4. **Outreach polish** — follow-ups, reply tracking, richer event timeline  
+5. **Google OAuth production verification** — required before non-test users can Connect Gmail at scale  
+6. **Optional Apollo (or similar) people-data** — intel enrichment behind daily budget (key may exist; fetch unused until enabled)
+
+### Phase 13B notes (Gmail job alerts)
+
+- Connector key: `gmail_alerts` (registered in `ConnectorRegistry`)
+- Reuses `UserGmailConnection`; OAuth scopes now include **`gmail.readonly`** + `gmail.send`
+- Existing send-only connections must **Disconnect → Connect Gmail** again (or Outreach “Reconnect for job alerts”)
+- Google Cloud → Data Access: add `https://www.googleapis.com/auth/gmail.readonly` while app is in Testing
 
 ---
 

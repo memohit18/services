@@ -34,6 +34,13 @@ Last validated: **2026-12-02** — Phase 12 Gmail send-as-you live (test From `m
 
 Resend stays for auth/verification only.
 
+### Phase 13B — Gmail job-alert ingestion (done)
+
+- [x] `GmailAlertsConnector` (`gmail_alerts`) registered  
+- [x] OAuth adds `gmail.readonly`; status exposes `needsReconnectForAlerts`  
+- [x] Parse alert emails → discovered listings → existing discover/pipeline path  
+- [x] Discovery UI hints + Outreach reconnect CTA
+
 ### Operator notes already solved once
 
 - OAuth Testing mode → add emails under **Audience → Test users**  
@@ -52,13 +59,9 @@ Resend stays for auth/verification only.
 - Confirm Workspace resume/replay across process restart  
 - Keep send/submit approval gates unchanged  
 
-### Phase 13B: Gmail job-alert ingestion
+### Phase 13B: Gmail job-alert ingestion — DONE
 
-**Goal:** Close Phase 3 gap — user job-alert emails → discovery pipeline.
-
-- Reuse user Gmail connection **or** a read-only scope if needed (prefer minimal scopes)  
-- Parse known alert senders → enqueue discover/normalize  
-- No silent outbound mail  
+See Done list above. After deploy: reconnect Gmail for readonly, Sync “Gmail job alerts”.
 
 ### Phase 13C: Deeper career-page / ATS discovery
 

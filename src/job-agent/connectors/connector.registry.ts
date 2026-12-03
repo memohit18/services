@@ -1,6 +1,7 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { AshbyConnector } from './ashby.connector';
 import type { JobSourceConnector } from './connector.types';
+import { GmailAlertsConnector } from './gmail-alerts.connector';
 import { GreenhouseConnector } from './greenhouse.connector';
 import { LeverConnector } from './lever.connector';
 import { ManualConnector } from './manual.connector';
@@ -14,6 +15,7 @@ export class ConnectorRegistry implements OnModuleInit {
     private readonly greenhouseConnector: GreenhouseConnector,
     private readonly leverConnector: LeverConnector,
     private readonly ashbyConnector: AshbyConnector,
+    private readonly gmailAlertsConnector: GmailAlertsConnector,
   ) {}
 
   onModuleInit() {
@@ -21,6 +23,7 @@ export class ConnectorRegistry implements OnModuleInit {
     this.register(this.greenhouseConnector);
     this.register(this.leverConnector);
     this.register(this.ashbyConnector);
+    this.register(this.gmailAlertsConnector);
   }
 
   register(connector: JobSourceConnector) {

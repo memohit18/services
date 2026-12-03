@@ -10,10 +10,37 @@ import { OAuth2Client } from 'google-auth-library';
 import { PrismaService } from '../prisma/prisma.service';
 import { decryptSecret, encryptSecret } from './gmail-token.crypto';
 
+export const GMAIL_SEND_SCOPE =
+  'https://www.googleapis.com/auth/gmail.send';
+export const GMAIL_READONLY_SCOPE =
+  'https://www.googleapis.com/auth/gmail.readonly';
+
 const GMAIL_SCOPES = [
-  'https://www.googleapis.com/auth/gmail.send',
+  GMAIL_SEND_SCOPE,
+  GMAIL_READONLY_SCOPE,
   'https://www.googleapis.com/auth/userinfo.email',
 ];
+
+export type GmailDiscoveryMessage = {
+  id: string;
+  threadId: string | null;
+  subject: string;
+  from: string;
+  snippet: string;
+  bodyText: string;
+  internalDate: number | null;
+};
+
+export function scopesIncludeGmailReadonly(
+  scopes: string | null | undefined,
+): boolean {
+  const value = scopes || '';
+  return (
+    value.includes('gmail.readonly') ||
+    value.includes('gmail.modify') ||
+    value.includes('https://mail.google.com/')
+  );
+}
 
 @Injectable()
 export class GmailService {
@@ -51,9 +78,12 @@ export class GmailService {
     // without forcing a full OAuth reconnect (e.g. Gmail API just enabled).
     const usable =
       connection?.status === 'connected' || connection?.status === 'error';
+    const hasReadonly = scopesIncludeGmailReadonly(connection?.scopes);
     return {
       configured,
       connected: usable,
+      hasReadonly,
+      needsReconnectForAlerts: usable && !hasReadonly,
       connection: connection
         ? {
             email: connection.email,
@@ -237,50 +267,90 @@ export class GmailService {
     return { disconnected: true };
   }
 
+  /**
+   * List recent inbox messages for job-alert discovery (requires gmail.readonly).
+   */
+  async listDiscoveryMessages(
+    userId: string,
+    input?: { query?: string; maxResults?: number },
+  ): Promise<GmailDiscoveryMessage[]> {
+    const { client, connection } = await this.getAuthorizedClient(userId);
+    if (!scopesIncludeGmailReadonly(connection.scopes)) {
+      throw new BadRequestException(
+        'Gmail is connected without read access. Disconnect and Connect Gmail again to grant gmail.readonly for job-alert ingestion.',
+      );
+    }
+
+    const maxResults = Math.min(
+      Math.max(Number(input?.maxResults ?? 20) || 20, 1),
+      50,
+    );
+    const query =
+      (input?.query || '').trim() ||
+      [
+        'newer_than:21d',
+        '(',
+        'subject:(job alert OR "jobs for you" OR "new jobs" OR "recommended jobs" OR "job matches" OR "jobs you may like")',
+        'OR',
+        'from:(linkedin.com OR linkedinemail.com OR indeedemail.com OR indeed.com OR glassdoor.com OR lev.el OR greenhouse-mail.io OR ashbyhq.com OR otta.com OR wellfound.com OR angel.co OR notifier@)',
+        ')',
+      ].join(' ');
+
+    const list = await client.request<{
+      messages?: Array<{ id?: string; threadId?: string }>;
+    }>({
+      url: 'https://gmail.googleapis.com/gmail/v1/users/me/messages',
+      params: { q: query, maxResults },
+    });
+
+    const refs = list.data.messages ?? [];
+    const messages: GmailDiscoveryMessage[] = [];
+    for (const ref of refs) {
+      if (!ref.id) continue;
+      try {
+        const full = await client.request<{
+          id?: string;
+          threadId?: string;
+          snippet?: string;
+          internalDate?: string;
+          payload?: GmailPayloadPart;
+        }>({
+          url: `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(ref.id)}`,
+          params: { format: 'full' },
+        });
+        const headers = full.data.payload?.headers ?? [];
+        const subject = headerValue(headers, 'Subject') || '(no subject)';
+        const from = headerValue(headers, 'From') || '';
+        const bodyText = extractBodyText(full.data.payload);
+        messages.push({
+          id: full.data.id || ref.id,
+          threadId: full.data.threadId || ref.threadId || null,
+          subject,
+          from,
+          snippet: full.data.snippet || '',
+          bodyText,
+          internalDate: full.data.internalDate
+            ? Number(full.data.internalDate)
+            : null,
+        });
+      } catch (error) {
+        this.logger.warn(
+          `Skipping Gmail message ${ref.id}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+    return messages;
+  }
+
   async sendEmail(input: {
     userId: string;
     to: string;
     subject: string;
     body: string;
   }): Promise<{ messageId: string; from: string }> {
-    if (!this.isConfigured()) {
-      throw new ServiceUnavailableException('Gmail OAuth is not configured');
-    }
-
-    const connection = await this.prisma.userGmailConnection.findUnique({
-      where: { userId: input.userId },
-    });
-    if (
-      !connection?.accessTokenEnc ||
-      (connection.status !== 'connected' && connection.status !== 'error')
-    ) {
-      throw new BadRequestException(
-        'Connect Gmail first so outreach can send from your address',
-      );
-    }
-
-    const encKey = this.requireEncryptionKey();
-    const client = this.createOAuthClient();
-    const accessToken = decryptSecret(connection.accessTokenEnc, encKey);
-    const refreshToken = connection.refreshTokenEnc
-      ? decryptSecret(connection.refreshTokenEnc, encKey)
-      : undefined;
-
-    client.setCredentials({
-      access_token: accessToken,
-      refresh_token: refreshToken,
-      expiry_date: connection.tokenExpiresAt?.getTime(),
-    });
-
-    client.on('tokens', (tokens) => {
-      void this.persistRefreshedTokens(input.userId, tokens).catch((error) => {
-        this.logger.warn(
-          `Failed to persist refreshed Gmail tokens: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        );
-      });
-    });
+    const { client, connection } = await this.getAuthorizedClient(input.userId);
 
     const raw = [
       `To: ${input.to}`,
@@ -321,6 +391,49 @@ export class GmailService {
       });
       throw new BadRequestException(`Gmail send failed: ${message}`);
     }
+  }
+
+  private async getAuthorizedClient(userId: string) {
+    if (!this.isConfigured()) {
+      throw new ServiceUnavailableException('Gmail OAuth is not configured');
+    }
+
+    const connection = await this.prisma.userGmailConnection.findUnique({
+      where: { userId },
+    });
+    if (
+      !connection?.accessTokenEnc ||
+      (connection.status !== 'connected' && connection.status !== 'error')
+    ) {
+      throw new BadRequestException(
+        'Connect Gmail first (Career → Outreach → Connect Gmail)',
+      );
+    }
+
+    const encKey = this.requireEncryptionKey();
+    const client = this.createOAuthClient();
+    const accessToken = decryptSecret(connection.accessTokenEnc, encKey);
+    const refreshToken = connection.refreshTokenEnc
+      ? decryptSecret(connection.refreshTokenEnc, encKey)
+      : undefined;
+
+    client.setCredentials({
+      access_token: accessToken,
+      refresh_token: refreshToken,
+      expiry_date: connection.tokenExpiresAt?.getTime(),
+    });
+
+    client.on('tokens', (tokens) => {
+      void this.persistRefreshedTokens(userId, tokens).catch((error) => {
+        this.logger.warn(
+          `Failed to persist refreshed Gmail tokens: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      });
+    });
+
+    return { client, connection };
   }
 
   /** Dev/validation helper — send a short test message from the connected Gmail. */
@@ -449,5 +562,70 @@ export class GmailService {
       url.searchParams.set(key, value);
     }
     return url.toString();
+  }
+}
+
+type GmailHeader = { name?: string; value?: string };
+type GmailPayloadPart = {
+  mimeType?: string;
+  body?: { data?: string; size?: number };
+  parts?: GmailPayloadPart[];
+  headers?: GmailHeader[];
+};
+
+function headerValue(headers: GmailHeader[], name: string): string {
+  const found = headers.find(
+    (header) => (header.name || '').toLowerCase() === name.toLowerCase(),
+  );
+  return found?.value?.trim() || '';
+}
+
+function extractBodyText(payload?: GmailPayloadPart): string {
+  if (!payload) return '';
+  const plain = collectParts(payload, 'text/plain')
+    .map(decodeGmailBody)
+    .filter(Boolean)
+    .join('\n');
+  if (plain.trim()) return plain;
+  const html = collectParts(payload, 'text/html')
+    .map(decodeGmailBody)
+    .filter(Boolean)
+    .join('\n');
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function collectParts(
+  part: GmailPayloadPart,
+  mimeType: string,
+): GmailPayloadPart[] {
+  const matches: GmailPayloadPart[] = [];
+  if ((part.mimeType || '').toLowerCase().startsWith(mimeType) && part.body?.data) {
+    matches.push(part);
+  }
+  for (const child of part.parts ?? []) {
+    matches.push(...collectParts(child, mimeType));
+  }
+  return matches;
+}
+
+function decodeGmailBody(part: GmailPayloadPart): string {
+  const data = part.body?.data;
+  if (!data) return '';
+  try {
+    return Buffer.from(
+      data.replace(/-/g, '+').replace(/_/g, '/'),
+      'base64',
+    ).toString('utf8');
+  } catch {
+    return '';
   }
 }

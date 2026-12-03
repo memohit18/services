@@ -1,9 +1,11 @@
 import { Module } from '@nestjs/common';
+import { OutreachModule } from '../outreach/outreach.module';
 import { ApplicationsController } from './applications/applications.controller';
 import { ApplicationsService } from './applications/applications.service';
 import { ChannelResolveService } from './applications/channel-resolve.service';
 import { AshbyConnector } from './connectors/ashby.connector';
 import { ConnectorRegistry } from './connectors/connector.registry';
+import { GmailAlertsConnector } from './connectors/gmail-alerts.connector';
 import { GreenhouseConnector } from './connectors/greenhouse.connector';
 import { SafeFetchService } from './connectors/http-safe-fetch';
 import { LeverConnector } from './connectors/lever.connector';
@@ -19,6 +21,7 @@ import { BackgroundTasksController } from './tasks/tasks.controller';
 import { BackgroundTasksService } from './tasks/tasks.service';
 
 @Module({
+  imports: [OutreachModule],
   controllers: [
     BackgroundTasksController,
     SourcesController,
@@ -37,6 +40,7 @@ import { BackgroundTasksService } from './tasks/tasks.service';
     GreenhouseConnector,
     LeverConnector,
     AshbyConnector,
+    GmailAlertsConnector,
     ConnectorRegistry,
     ChannelResolveService,
     ApplicationsService,
