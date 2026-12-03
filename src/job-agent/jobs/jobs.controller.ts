@@ -32,13 +32,13 @@ class ListJobsQueryDto {
   @Min(1)
   page?: number = 1;
 
-  @ApiPropertyOptional({ example: 20 })
+  @ApiPropertyOptional({ example: 100 })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(100)
-  limit?: number = 20;
+  @Max(200)
+  limit?: number = 100;
 
   @ApiPropertyOptional({ example: 'active' })
   @IsOptional()
@@ -62,6 +62,28 @@ export class JobsController {
     return this.jobsService.listForUser(user.userId, query).then((data) =>
       paginatedResponse(data.items, data.total, data.page, data.limit),
     );
+  }
+
+  @Get('insights')
+  @ApiOperation({
+    summary:
+      'Trending roles/skills from discovery for skill-up suggestions on the dashboard',
+  })
+  insights(@CurrentUser() user: CurrentUserPayload) {
+    return this.jobsService
+      .discoveryInsights(user.userId)
+      .then((data) => successResponse(data));
+  }
+
+  @Post('clear-feed')
+  @ApiOperation({
+    summary:
+      'Clear job feed data for the current user (matches, apps, sync/raw). Keeps profile, prefs, resume, and source connections.',
+  })
+  clearFeed(@CurrentUser() user: CurrentUserPayload) {
+    return this.jobsService
+      .clearFeedForUser(user.userId)
+      .then((data) => successResponse(data, 'Job feed cleared'));
   }
 
   @Post('import')

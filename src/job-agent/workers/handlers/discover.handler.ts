@@ -7,7 +7,11 @@ import { PgBossService } from '../../../queue/pg-boss.service';
 import { JOB_AGENT_QUEUES } from '../../../queue/queue.constants';
 import { ConnectorRegistry } from '../../connectors/connector.registry';
 import type { DiscoveredListing } from '../../connectors/connector.types';
-import { classifyEligibility } from '../../pipelines/eligibility.util';
+import {
+  classifyForUser,
+  loadUserEligibilityContext,
+  type UserEligibilityContext,
+} from '../../pipelines/eligibility-context';
 import { buildJobFingerprint } from '../../pipelines/fingerprint.util';
 import { PipelineService } from '../../pipelines/pipeline.service';
 import { BackgroundTasksService } from '../../tasks/tasks.service';
@@ -107,10 +111,19 @@ export class DiscoverHandler {
         configJson: connection.configJson as Record<string, unknown> | null,
       });
 
+      const eligibilityCtx = await loadUserEligibilityContext(
+        this.prisma,
+        connection.userId,
+      );
+
       let upserted = 0;
       const postingIds: string[] = [];
       for (const listing of syncResult.listings) {
-        const postingId = await this.upsertListing(connection, listing);
+        const postingId = await this.upsertListing(
+          connection,
+          listing,
+          eligibilityCtx,
+        );
         postingIds.push(postingId);
         upserted += 1;
       }
@@ -199,13 +212,16 @@ export class DiscoverHandler {
       sourceDefinitionId: string;
     },
     listing: DiscoveredListing,
+    eligibilityCtx: UserEligibilityContext,
   ): Promise<string> {
     const descriptionText = htmlToPlainText(listing.descriptionText);
-    const eligibility = classifyEligibility({
-      locationText: listing.locationText,
-      descriptionText,
-      remoteOnly: true,
-    });
+    const eligibility = classifyForUser(
+      {
+        locationText: listing.locationText,
+        descriptionText,
+      },
+      eligibilityCtx,
+    );
 
     const fingerprint = buildJobFingerprint({
       title: listing.title,
@@ -214,6 +230,9 @@ export class DiscoverHandler {
       sourceUrl: listing.sourceUrl,
       remoteClass: listing.remoteClass ?? eligibility.remoteClass,
     });
+
+    const status =
+      eligibility.geoEligibility === 'ineligible' ? 'rejected' : 'active';
 
     const jobPostingId = await this.prisma.$transaction(async (tx) => {
       const jobPosting = await tx.jobPosting.upsert({
@@ -230,8 +249,7 @@ export class DiscoverHandler {
           descriptionText,
           applyUrl: listing.applyUrl,
           sourceUrl: listing.sourceUrl,
-          status:
-            eligibility.geoEligibility === 'ineligible' ? 'rejected' : 'active',
+          status,
         },
         update: {
           title: listing.title,
@@ -243,6 +261,7 @@ export class DiscoverHandler {
           descriptionText,
           applyUrl: listing.applyUrl,
           sourceUrl: listing.sourceUrl,
+          status,
         },
       });
 

@@ -1,6 +1,10 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import {
+  classifyForUser,
+  loadUserEligibilityContext,
+} from './eligibility-context';
 import { classifyEligibility } from './eligibility.util';
 import { buildJobFingerprint } from './fingerprint.util';
 import {
@@ -24,7 +28,10 @@ export type NormalizeResult = {
 export class NormalizeService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async normalizeJobPosting(jobPostingId: string): Promise<NormalizeResult> {
+  async normalizeJobPosting(
+    jobPostingId: string,
+    userId?: string | null,
+  ): Promise<NormalizeResult> {
     const posting = await this.prisma.jobPosting.findUnique({
       where: { id: jobPostingId },
     });
@@ -44,11 +51,19 @@ export class NormalizeService {
       issues.push('missing_content');
     }
 
-    const eligibility = classifyEligibility({
-      locationText: posting.locationText,
-      descriptionText: posting.descriptionText,
-      remoteOnly: true,
-    });
+    const eligibility = userId
+      ? classifyForUser(
+          {
+            locationText: posting.locationText,
+            descriptionText: posting.descriptionText,
+          },
+          await loadUserEligibilityContext(this.prisma, userId),
+        )
+      : classifyEligibility({
+          locationText: posting.locationText,
+          descriptionText: posting.descriptionText,
+          remoteOnly: true,
+        });
 
     const fingerprint = buildJobFingerprint({
       title,
@@ -134,8 +149,8 @@ export class NormalizeService {
     };
   }
 
-  async validateJobPosting(jobPostingId: string) {
-    const normalized = await this.normalizeJobPosting(jobPostingId);
+  async validateJobPosting(jobPostingId: string, userId?: string | null) {
+    const normalized = await this.normalizeJobPosting(jobPostingId, userId);
     const valid =
       normalized.status === 'active' &&
       !normalized.issues.includes('missing_title') &&

@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { LlmService } from '../../common/ai/llm.service';
 import { htmlToPlainText } from '../../common/utils/html-to-plain-text';
 import { PrismaService } from '../../prisma/prisma.service';
+import { classifyEligibility } from '../pipelines/eligibility.util';
 import { buildMatchPrompt, MatchLlmSchema } from './match.schema';
 
 function asStringArray(value: unknown): string[] {
@@ -48,17 +49,61 @@ export class MatchingService {
     const skillNames = skills.map((skill) => skill.name);
     const remoteOnly = preferences?.remoteOnly ?? true;
 
+    // Re-classify against this user's work auth (prefs → profile country → IN)
+    // so shared postings and older scrapes can't bypass India/visa rules.
+    const liveEligibility = classifyEligibility({
+      locationText: posting.locationText,
+      descriptionText,
+      remoteOnly,
+      workAuthorizationCountries: asStringArray(
+        preferences?.workAuthorizationCountries,
+      ),
+      homeCountry: profile?.country,
+    });
+
+    const nextStatus =
+      liveEligibility.geoEligibility === 'ineligible'
+        ? 'rejected'
+        : posting.status === 'archived'
+          ? 'archived'
+          : liveEligibility.geoEligibility === 'eligible'
+            ? 'active'
+            : posting.status;
+
+    if (
+      liveEligibility.geoEligibility !== posting.geoEligibility ||
+      liveEligibility.remoteClass !== posting.remoteClass ||
+      liveEligibility.geoNotes !== posting.geoNotes ||
+      nextStatus !== posting.status
+    ) {
+      await this.prisma.jobPosting.update({
+        where: { id: posting.id },
+        data: {
+          remoteClass: liveEligibility.remoteClass,
+          geoEligibility: liveEligibility.geoEligibility,
+          geoNotes: liveEligibility.geoNotes,
+          status: nextStatus,
+        },
+      });
+    }
+
     const hardRejectReasons: string[] = [];
 
-    if (posting.geoEligibility === 'ineligible') {
+    if (liveEligibility.geoEligibility === 'ineligible') {
       hardRejectReasons.push('geo_ineligible');
     }
-    if (posting.status === 'rejected' || posting.status === 'archived') {
-      hardRejectReasons.push(`status_${posting.status}`);
+    if (liveEligibility.geoEligibility === 'needs_review') {
+      hardRejectReasons.push('geo_needs_review');
+    }
+    if (nextStatus === 'rejected' || nextStatus === 'archived') {
+      hardRejectReasons.push(`status_${nextStatus}`);
     }
     if (
       remoteOnly &&
-      (posting.remoteClass === 'hybrid' || posting.remoteClass === 'onsite')
+      (liveEligibility.remoteClass === 'hybrid' ||
+        liveEligibility.remoteClass === 'onsite' ||
+        posting.remoteClass === 'hybrid' ||
+        posting.remoteClass === 'onsite')
     ) {
       hardRejectReasons.push('remote_only_violation');
     }
@@ -154,7 +199,10 @@ export class MatchingService {
 
     let softScore = deterministicScore;
     let rationale = hardRejected
-      ? `Hard-filtered: ${hardRejectReasons.join(', ')}`
+      ? liveEligibility.geoNotes &&
+        hardRejectReasons.some((reason) => reason.startsWith('geo_'))
+        ? liveEligibility.geoNotes
+        : `Hard-filtered: ${hardRejectReasons.join(', ')}`
       : `Deterministic score ${deterministicScore}`;
 
     if (!hardRejected && this.llm.isConfigured()) {

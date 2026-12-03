@@ -25,11 +25,16 @@ export function parseJobAlertMessages(
       // Subject-only fallback when body has no links but subject looks like an alert.
       if (!/job/i.test(message.subject)) continue;
       const externalId = `gmail:${message.id}`;
+      const locationText = extractLocationHint(
+        message.subject,
+        message.snippet,
+        message.bodyText,
+      );
       byExternalId.set(externalId, {
         externalId,
         title: cleanTitle(message.subject),
         companyName: companyGuess,
-        locationText: null,
+        locationText,
         descriptionText: message.snippet || message.bodyText.slice(0, 2000),
         applyUrl: null,
         sourceUrl: null,
@@ -48,11 +53,16 @@ export function parseJobAlertMessages(
     for (const url of urls.slice(0, 8)) {
       const externalId = `gmail:${stableUrlKey(url)}`;
       if (byExternalId.has(externalId)) continue;
+      const locationText = extractLocationHint(
+        message.subject,
+        message.snippet,
+        message.bodyText,
+      );
       byExternalId.set(externalId, {
         externalId,
         title: titleFromSubjectOrUrl(message.subject, url),
         companyName: companyGuess,
-        locationText: null,
+        locationText,
         descriptionText: [
           message.subject,
           message.snippet,
@@ -151,4 +161,28 @@ function cleanTitle(subject: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 180);
+}
+
+/** Pull "Remote-USA" / "Remote (India)" style hints from alert subjects. */
+function extractLocationHint(
+  subject: string,
+  snippet: string,
+  bodyText: string,
+): string | null {
+  const haystack = [subject, snippet, bodyText.slice(0, 1500)]
+    .filter(Boolean)
+    .join('\n');
+
+  const patterns = [
+    /\bremote[\s/_-]*\(?(usa?|u\.s\.?a?|united states|india|canada|uk|europe|eu|worldwide|anywhere)\)?\b/i,
+    /\b\(?(usa?|u\.s\.?a?|united states|india|canada|uk)\)?[\s/_-]*remote\b/i,
+    /\b(work from anywhere|worldwide remote|remote worldwide)\b/i,
+    /\blocation\s*[:\-]\s*([^\n|,;]{3,60})/i,
+  ];
+
+  for (const pattern of patterns) {
+    const match = haystack.match(pattern);
+    if (match?.[0]) return match[0].replace(/\s+/g, ' ').trim().slice(0, 80);
+  }
+  return null;
 }

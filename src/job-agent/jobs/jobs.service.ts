@@ -4,7 +4,10 @@ import { createHash } from 'crypto';
 import { htmlToPlainText } from '../../common/utils/html-to-plain-text';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MatchingService } from '../matching/matching.service';
-import { classifyEligibility } from '../pipelines/eligibility.util';
+import {
+  classifyForUser,
+  loadUserEligibilityContext,
+} from '../pipelines/eligibility-context';
 import { buildJobFingerprint } from '../pipelines/fingerprint.util';
 import { PipelineService } from '../pipelines/pipeline.service';
 import { ImportJobDto } from './dto/import-job.dto';
@@ -24,13 +27,18 @@ export class JobsService {
     query: { page?: number; limit?: number; status?: string },
   ) {
     const page = query.page ?? 1;
-    const limit = query.limit ?? 20;
+    const limit = query.limit ?? 100;
 
     const where: Prisma.JobMatchWhereInput = {
       userId,
-      ...(query.status
-        ? { jobPosting: { status: query.status } }
-        : {}),
+      jobPosting: query.status
+        ? { status: query.status }
+        : {
+            // Default feed: only roles that passed work-location / visa checks.
+            // needs_review + ineligible stay out until Rematch / re-sync upgrades them.
+            status: { notIn: ['rejected', 'archived'] },
+            geoEligibility: 'eligible',
+          },
     };
 
     const [total, matches] = await Promise.all([
@@ -123,11 +131,14 @@ export class JobsService {
     const sourceUrl = dto.sourceUrl ?? dto.applyUrl ?? null;
     const applyUrl = dto.applyUrl ?? dto.sourceUrl ?? null;
 
-    const eligibility = classifyEligibility({
-      locationText: dto.locationText,
-      descriptionText,
-      remoteOnly: true,
-    });
+    const eligibilityCtx = await loadUserEligibilityContext(this.prisma, userId);
+    const eligibility = classifyForUser(
+      {
+        locationText: dto.locationText,
+        descriptionText,
+      },
+      eligibilityCtx,
+    );
 
     const fingerprint = buildJobFingerprint({
       title,
@@ -278,6 +289,143 @@ export class JobsService {
     return this.matching.matchForUser(userId, jobPostingId);
   }
 
+  /**
+   * Wipe job-agent feed data for a fresh resync accuracy check.
+   * Keeps career profile/preferences/resume and source connections.
+   */
+  async clearFeedForUser(userId: string) {
+    const connections = await this.prisma.userJobSourceConnection.findMany({
+      where: { userId },
+      select: { id: true },
+    });
+    const connectionIds = connections.map((item) => item.id);
+
+    const [matches, applications, syncRuns, rawListings] = await this.prisma.$transaction([
+      this.prisma.jobMatch.deleteMany({ where: { userId } }),
+      this.prisma.jobApplication.deleteMany({ where: { userId } }),
+      this.prisma.jobSourceSyncRun.deleteMany({
+        where: { connectionId: { in: connectionIds } },
+      }),
+      this.prisma.jobRawListing.deleteMany({
+        where: { connectionId: { in: connectionIds } },
+      }),
+    ]);
+
+    if (connectionIds.length) {
+      await this.prisma.userJobSourceConnection.updateMany({
+        where: { id: { in: connectionIds } },
+        data: {
+          discoveredCount: 0,
+          lastSuccessAt: null,
+          lastError: null,
+          lastErrorAt: null,
+          healthStatus: 'idle',
+        },
+      });
+    }
+
+    return {
+      deletedMatches: matches.count,
+      deletedApplications: applications.count,
+      deletedSyncRuns: syncRuns.count,
+      deletedRawListings: rawListings.count,
+      resetConnections: connectionIds.length,
+    };
+  }
+
+  async discoveryInsights(userId: string) {
+    const [skills, matches] = await Promise.all([
+      this.prisma.careerSkill.findMany({
+        where: { userId },
+        select: { name: true },
+      }),
+      this.prisma.jobMatch.findMany({
+        where: {
+          userId,
+          jobPosting: {
+            status: { notIn: ['rejected', 'archived'] },
+            geoEligibility: 'eligible',
+          },
+        },
+        take: 300,
+        orderBy: [{ scoreTotal: 'desc' }, { updatedAt: 'desc' }],
+        include: {
+          jobPosting: {
+            select: {
+              title: true,
+              descriptionText: true,
+              remoteClass: true,
+              companyName: true,
+            },
+          },
+        },
+      }),
+    ]);
+
+    const userSkills = new Set(
+      skills.map((skill) => skill.name.trim().toLowerCase()).filter(Boolean),
+    );
+
+    const roleCounts = new Map<string, number>();
+    const skillCounts = new Map<string, number>();
+
+    for (const match of matches) {
+      const role = normalizeRoleLabel(match.jobPosting.title);
+      if (role) roleCounts.set(role, (roleCounts.get(role) ?? 0) + 1);
+
+      const scores = match.scoresJson as
+        | { skillHits?: unknown }
+        | null
+        | undefined;
+      const hits = Array.isArray(scores?.skillHits)
+        ? scores.skillHits.filter((item): item is string => typeof item === 'string')
+        : [];
+
+      for (const hit of hits) {
+        const key = hit.trim();
+        if (!key) continue;
+        skillCounts.set(key, (skillCounts.get(key) ?? 0) + 1);
+      }
+
+      for (const token of extractSkillishTokens(
+        `${match.jobPosting.title} ${htmlToPlainText(match.jobPosting.descriptionText).slice(0, 1200)}`,
+      )) {
+        skillCounts.set(token, (skillCounts.get(token) ?? 0) + 1);
+      }
+    }
+
+    const trendingRoles = [...roleCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([label, count]) => ({ label, count }));
+
+    const trendingSkills = [...skillCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 16)
+      .map(([label, count]) => ({
+        label,
+        count,
+        onProfile: userSkills.has(label.toLowerCase()),
+      }));
+
+    const skillGaps = trendingSkills
+      .filter((item) => !item.onProfile)
+      .slice(0, 8);
+
+    return {
+      eligibleMatchCount: matches.length,
+      trendingRoles,
+      trendingSkills,
+      skillGaps,
+      guidance:
+        skillGaps.length > 0
+          ? 'Learn or add these trending skills on your resume, then Rematch / re-sync for a tighter feed.'
+          : matches.length === 0
+            ? 'Sync a discovery source to unlock trending roles and skill gaps.'
+            : 'Your profile already covers the top skills in this eligible feed.',
+    };
+  }
+
   private async ensureUserCanAccess(userId: string, jobPostingId: string) {
     const match = await this.prisma.jobMatch.findUnique({
       where: {
@@ -333,4 +481,73 @@ function inferTitle(description: string) {
 function inferCompany(description: string) {
   const match = description.match(/\bat\s+([A-Z][\w.&-]+(?:\s+[A-Z][\w.&-]+){0,3})/);
   return match?.[1] ?? null;
+}
+
+function normalizeRoleLabel(title: string): string | null {
+  const cleaned = title
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return null;
+  const parts = cleaned.split(/[|\-–—]/);
+  const head = (parts[0] || cleaned).trim();
+  return head.slice(0, 80) || null;
+}
+
+const TRENDING_SKILL_LEXICON = [
+  'typescript',
+  'javascript',
+  'python',
+  'java',
+  'go',
+  'golang',
+  'rust',
+  'kotlin',
+  'react',
+  'next.js',
+  'nextjs',
+  'node.js',
+  'nodejs',
+  'nestjs',
+  'express',
+  'graphql',
+  'postgresql',
+  'postgres',
+  'mysql',
+  'mongodb',
+  'redis',
+  'kafka',
+  'aws',
+  'gcp',
+  'azure',
+  'docker',
+  'kubernetes',
+  'k8s',
+  'terraform',
+  'ci/cd',
+  'system design',
+  'microservices',
+  'llm',
+  'machine learning',
+  'ml',
+  'ai',
+  'langchain',
+  'fastapi',
+  'django',
+  'spring',
+  'kafka',
+  'spark',
+  'airflow',
+];
+
+function extractSkillishTokens(text: string): string[] {
+  const haystack = text.toLowerCase();
+  const found: string[] = [];
+  for (const skill of TRENDING_SKILL_LEXICON) {
+    const pattern = skill.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    if (new RegExp(`(?:^|[^a-z0-9])${pattern}(?:[^a-z0-9]|$)`, 'i').test(haystack)) {
+      found.push(skill === 'nodejs' ? 'Node.js' : skill === 'nextjs' ? 'Next.js' : skill === 'golang' ? 'Go' : skill === 'k8s' ? 'Kubernetes' : skill === 'postgres' ? 'PostgreSQL' : skill.replace(/\b\w/g, (c) => c.toUpperCase()));
+    }
+  }
+  return found;
 }

@@ -56,6 +56,7 @@ export class PipelineService {
         stage,
         normalize: await this.normalizeService.normalizeJobPosting(
           input.jobPostingId,
+          input.userId,
         ),
       };
     }
@@ -65,6 +66,7 @@ export class PipelineService {
         stage,
         validate: await this.normalizeService.validateJobPosting(
           input.jobPostingId,
+          input.userId,
         ),
       };
     }
@@ -85,6 +87,7 @@ export class PipelineService {
     // full: normalize/validate then match when user present
     const validate = await this.normalizeService.validateJobPosting(
       input.jobPostingId,
+      input.userId,
     );
 
     let match = null;
