@@ -1,11 +1,17 @@
 import type { DiscoveredListing } from './connector.types';
 import {
+  extractFieldsFromContext,
+  extractFieldsFromUrl,
+  mergeExtractedFields,
+} from './gmail-alerts.extract';
+import {
   isDigestAggregateTitle,
   isDigestAlertMessage,
 } from './gmail-alerts.digest';
 import {
-  isGarbageJobTitle,
+  isCtaOrChromeText,
   isTrackingOrOpaqueJobUrl,
+  isUsableCompanyName,
   isUsableJobTitle,
 } from './gmail-alerts.quality';
 import type { GmailDiscoveryMessage } from '../../outreach/gmail.service';
@@ -16,10 +22,10 @@ const JOBISH_HOST_RE =
   /(linkedin\.com\/jobs|indeed\.com|glassdoor\.com|lever\.co|greenhouse\.io|ashbyhq\.com|otta\.com|wellfound\.com|angel\.co|jobtogether\.com|hirist\.tech|naukri\.com|dice\.com|builtin\.com|weworkremotely\.com|remoteok\.com|boards\.|careers\.|jobs\.|apply\.)/i;
 
 const SKIP_URL_RE =
-  /(unsubscribe|preferenc|privacy|terms|support|mailto:|cdn\.|static\.|pixel|tracking|facebook\.com|twitter\.com|instagram\.com|youtube\.com|linkedin\.com\/comm|accounts\.google)/i;
+  /(unsubscribe|preferenc|privacy|terms|support|mailto:|cdn\.|static\.|pixel|tracking|facebook\.com|twitter\.com|instagram\.com|youtube\.com|linkedin\.com\/comm|accounts\.google|settings\/email)/i;
 
 const TRACKING_STRIP_RE =
-  /([?&](utm_[^=]+|trk|trackingId|e=[^&]+)=[^&]*)/gi;
+  /([?&](utm_[^=]+|trk|trackingId|e=[^&]+|from)=[^&]*)/gi;
 
 const MAX_DIGEST_URLS = 30;
 const MAX_SINGLE_URLS = 8;
@@ -30,97 +36,80 @@ export function parseJobAlertMessages(
   const byExternalId = new Map<string, DiscoveredListing>();
 
   for (const message of messages) {
+    // Invite / alert mail only — preference chrome is skipped.
+    if (!isJobInviteOrAlertMessage(message)) continue;
+
     const digest = isDigestAlertMessage(message);
     const haystack = [message.subject, message.snippet, message.bodyText]
       .filter(Boolean)
       .join('\n');
     const urls = extractJobUrls(haystack, { digest });
 
-    if (urls.length === 0) {
-      // Never invent a posting from a weekly/list subject — those cards are empty.
-      if (digest || isDigestAggregateTitle(message.subject)) continue;
-      if (!/job/i.test(message.subject)) continue;
-      const subjectTitle = cleanTitle(message.subject);
-      // Subject-only without a usable role title → skip (no real job detail).
-      if (!isUsableJobTitle(subjectTitle)) continue;
-
-      const externalId = `gmail:${message.id}`;
-      const locationText = extractLocationHint(
-        message.subject,
-        message.snippet,
-        message.bodyText,
-      );
-      byExternalId.set(externalId, {
-        externalId,
-        title: subjectTitle,
-        companyName: guessCompany(message.from, message.subject),
-        locationText,
-        descriptionText: message.snippet || message.bodyText.slice(0, 2000),
-        applyUrl: null,
-        sourceUrl: null,
-        employmentType: null,
-        remoteClass: null,
-        payload: {
-          gmailMessageId: message.id,
-          from: message.from,
-          subject: message.subject,
-          internalDate: message.internalDate,
-          digest: false,
-        },
-      });
-      continue;
-    }
+    // Require a real job URL — never invent postings from subject/CTA alone.
+    if (urls.length === 0) continue;
 
     const limit = digest ? MAX_DIGEST_URLS : MAX_SINGLE_URLS;
     for (const url of urls.slice(0, limit)) {
-      // Opaque click-trackers never resolve to a readable role — drop them.
       if (isTrackingOrOpaqueJobUrl(url)) continue;
+      if (SKIP_URL_RE.test(url)) continue;
 
       const externalId = `gmail:${stableUrlKey(url)}`;
       if (byExternalId.has(externalId)) continue;
 
-      const extracted = extractListingNearUrl(
-        message.bodyText || haystack,
+      const fromUrl = extractFieldsFromUrl(url);
+      const fromContext = extractFieldsFromContext({
+        body: message.bodyText || haystack,
         url,
-      );
-      const title = pickTitle({
-        digest,
         subject: message.subject,
-        url,
-        nearbyTitle: extracted.title,
+        from: message.from,
       });
+      const fields = mergeExtractedFields(fromUrl, fromContext);
 
-      // No usable human title → do not create a junk card.
+      let title = fields.title;
+      if (
+        !title &&
+        !digest &&
+        isUsableJobTitle(cleanTitle(message.subject)) &&
+        !isDigestAggregateTitle(message.subject)
+      ) {
+        title = cleanTitle(message.subject);
+      }
+
       if (!title || !isUsableJobTitle(title)) continue;
-      if (isDigestAggregateTitle(title)) continue;
+      if (isDigestAggregateTitle(title) || isCtaOrChromeText(title)) continue;
 
       const companyName =
-        extracted.companyName ||
-        guessCompany(message.from, extracted.title || message.subject);
-      const locationText =
-        extracted.locationText ||
-        extractLocationHint(message.subject, message.snippet, message.bodyText);
+        (fields.companyName && isUsableCompanyName(fields.companyName)
+          ? fields.companyName
+          : null) ||
+        guessCompany(message.from, title || message.subject);
+
+      const locationText = fields.locationText;
+      const remoteClass = fields.remoteClass;
+      const employmentType = fields.employmentType;
+      const descriptionText = buildListingDescription({
+        title,
+        companyName,
+        locationText,
+        remoteClass,
+        employmentType,
+        blurb: fields.descriptionBlurb,
+        from: message.from,
+        subject: message.subject,
+        digest,
+        board: fields.board,
+      });
 
       byExternalId.set(externalId, {
         externalId,
         title,
         companyName,
         locationText,
-        descriptionText: [
-          title,
-          companyName !== 'Unknown company' ? `Company: ${companyName}` : null,
-          locationText ? `Location: ${locationText}` : null,
-          `Source email: ${message.from}`,
-          digest
-            ? `Digest: ${cleanTitle(message.subject)}`
-            : cleanTitle(message.subject),
-        ]
-          .filter(Boolean)
-          .join('\n'),
+        descriptionText,
         applyUrl: url,
         sourceUrl: url,
-        employmentType: extracted.employmentType,
-        remoteClass: null,
+        employmentType,
+        remoteClass,
         payload: {
           gmailMessageId: message.id,
           from: message.from,
@@ -128,6 +117,9 @@ export function parseJobAlertMessages(
           internalDate: message.internalDate,
           extractedUrl: url,
           digest,
+          invite: true,
+          board: fields.board,
+          remoteClass,
         },
       });
     }
@@ -136,31 +128,68 @@ export function parseJobAlertMessages(
   return [...byExternalId.values()];
 }
 
-function pickTitle(input: {
-  digest: boolean;
+function buildListingDescription(input: {
+  title: string;
+  companyName: string;
+  locationText: string | null;
+  remoteClass: string | null;
+  employmentType: string | null;
+  blurb: string | null;
+  from: string;
   subject: string;
-  url: string;
-  nearbyTitle?: string | null;
-}): string | null {
-  const nearby = input.nearbyTitle?.trim() || null;
-  if (nearby && isUsableJobTitle(nearby)) return nearby;
+  digest: boolean;
+  board: string | null;
+}): string {
+  return [
+    input.title,
+    input.companyName !== 'Unknown company'
+      ? `Company: ${input.companyName}`
+      : null,
+    input.locationText ? `Location: ${input.locationText}` : null,
+    input.remoteClass ? `Work model: ${input.remoteClass}` : null,
+    input.employmentType
+      ? `Employment: ${input.employmentType.replace(/_/g, ' ')}`
+      : null,
+    input.board ? `Board: ${input.board}` : null,
+    input.blurb,
+    `Source email: ${input.from}`,
+    input.digest
+      ? `Digest: ${cleanTitle(input.subject)}`
+      : cleanTitle(input.subject),
+  ]
+    .filter(Boolean)
+    .join('\n')
+    .slice(0, 4000);
+}
 
-  if (!input.digest) {
-    const cleaned = cleanTitle(input.subject);
-    if (
-      cleaned &&
-      !/^job alert/i.test(cleaned) &&
-      isUsableJobTitle(cleaned) &&
-      !isDigestAggregateTitle(cleaned)
-    ) {
-      return cleaned;
-    }
+/** Restrict parsing to job invite / alert emails (not preference chrome). */
+function isJobInviteOrAlertMessage(message: GmailDiscoveryMessage): boolean {
+  const subject = message.subject || '';
+  const from = message.from || '';
+  const snippet = message.snippet || '';
+
+  if (
+    /\b(unsubscribe|manage (your )?email preferences|email preferences)\b/i.test(
+      subject,
+    )
+  ) {
+    return false;
   }
 
-  const fromUrl = titleFromUrl(input.url);
-  if (fromUrl && isUsableJobTitle(fromUrl)) return fromUrl;
+  const inviteSubject =
+    /\b(job alert|jobs? for you|new jobs?|recommended jobs?|job matches?|jobs? you may like|of the week|jobtogether|invit(e|ation)|you('re| are) invited|new role|open role|hiring|applied|wellfound|angellist|otta|greenhouse|ashby|lever)\b/i.test(
+      subject,
+    );
+  const inviteFrom =
+    /(linkedin\.com|linkedinemail\.com|indeedemail\.com|indeed\.com|glassdoor\.com|greenhouse-mail\.io|ashbyhq\.com|otta\.com|wellfound\.com|angel\.co|jobtogether\.com|lever\.co|builtin\.com|weworkremotely\.com|remoteok\.com|notifier@)/i.test(
+      from,
+    );
+  const inviteSnippet =
+    /\b(job alert|view job|apply|new role|hiring for|invited you|open role)\b/i.test(
+      snippet,
+    );
 
-  return null;
+  return inviteSubject || inviteFrom || inviteSnippet;
 }
 
 function extractJobUrls(
@@ -178,7 +207,6 @@ function extractJobUrls(
       JOBISH_HOST_RE.test(url) ||
       /\/jobs?\b/i.test(url) ||
       /\/apply\b/i.test(url);
-    // Digests often link through aggregator hosts we don't know yet.
     if (!jobish && !options.digest) continue;
     if (!jobish && options.digest && !looksLikeJobLanding(url)) continue;
     const key = stableUrlKey(url);
@@ -194,7 +222,11 @@ function looksLikeJobLanding(url: string): boolean {
     const parsed = new URL(url);
     const path = parsed.pathname.toLowerCase();
     if (path === '/' || path.length < 2) return false;
-    if (/(login|signup|about|blog|pricing|help)/i.test(path)) return false;
+    if (
+      /(login|signup|about|blog|pricing|help|unsubscribe|preferenc)/i.test(path)
+    ) {
+      return false;
+    }
     if (isTrackingOrOpaqueJobUrl(url)) return false;
     return path.split('/').filter(Boolean).length >= 1;
   } catch {
@@ -203,7 +235,7 @@ function looksLikeJobLanding(url: string): boolean {
 }
 
 function sanitizeUrl(raw: string): string | null {
-  let value = raw.replace(/[),.;]+$/g, '');
+  const value = raw.replace(/[),.;]+$/g, '');
   try {
     const url = new URL(value);
     if (!['http:', 'https:'].includes(url.protocol)) return null;
@@ -215,6 +247,7 @@ function sanitizeUrl(raw: string): string | null {
       'utm_term',
       'utm_content',
       'trk',
+      'from',
     ];
     for (const key of drop) url.searchParams.delete(key);
     return url.toString().replace(TRACKING_STRIP_RE, '');
@@ -236,7 +269,7 @@ function guessCompany(from: string, subject: string): string {
   const atMatch = subject.match(/\bat\s+([A-Z][\w .&'-]{1,60})/);
   if (atMatch?.[1]) {
     const name = atMatch[1].trim();
-    if (!isDigestAggregateTitle(name) && !/^jobtogether$/i.test(name)) {
+    if (isUsableCompanyName(name) && !isDigestAggregateTitle(name)) {
       return name;
     }
   }
@@ -246,47 +279,12 @@ function guessCompany(from: string, subject: string): string {
   const domain = email.includes('@') ? email.split('@')[1] : '';
   if (domain) {
     const root = domain.split('.')[0];
-    const blocked = [
-      'gmail',
-      'googlemail',
-      'yahoo',
-      'outlook',
-      'hotmail',
-      'linkedin',
-      'indeed',
-      'glassdoor',
-      'jobtogether',
-      'notifier',
-      'mail',
-      'email',
-      'news',
-    ];
-    if (root && !blocked.includes(root.toLowerCase())) {
-      return root.charAt(0).toUpperCase() + root.slice(1);
+    if (root) {
+      const candidate = root.charAt(0).toUpperCase() + root.slice(1);
+      if (isUsableCompanyName(candidate)) return candidate;
     }
   }
   return 'Unknown company';
-}
-
-function titleFromUrl(url: string): string | null {
-  try {
-    const segments = new URL(url).pathname.split('/').filter(Boolean);
-    // Prefer slug segments that look like "senior-backend-engineer"
-    for (let i = segments.length - 1; i >= 0; i -= 1) {
-      const decoded = decodeURIComponent(segments[i])
-        .replace(/[-_]+/g, ' ')
-        .trim();
-      if (!decoded || decoded.length < 3) continue;
-      if (/^(job|jobs|apply|view|opening|id\d+|r|c|l|click)$/i.test(decoded)) {
-        continue;
-      }
-      if (isGarbageJobTitle(decoded)) continue;
-      if (isUsableJobTitle(decoded)) return decoded.slice(0, 120);
-    }
-    return null;
-  } catch {
-    return null;
-  }
 }
 
 function cleanTitle(subject: string): string {
@@ -295,111 +293,4 @@ function cleanTitle(subject: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 180);
-}
-
-/** Pull role/company/location from text immediately before a job URL. */
-function extractListingNearUrl(
-  body: string,
-  url: string,
-): {
-  title: string | null;
-  companyName: string | null;
-  locationText: string | null;
-  employmentType: string | null;
-} {
-  const idx = body.indexOf(url);
-  const windowStart = Math.max(0, (idx >= 0 ? idx : 0) - 320);
-  const windowEnd = idx >= 0 ? idx : Math.min(body.length, 320);
-  const nearby = body.slice(windowStart, windowEnd).replace(/\s+/g, ' ').trim();
-
-  let title: string | null = null;
-  let companyName: string | null = null;
-
-  const atMatch = nearby.match(
-    /([A-Z][^|\n]{2,80}?)\s+at\s+([A-Z][\w .&'-]{1,60})(?:\s*[-–—|,]|\s*$)/,
-  );
-  if (atMatch && isUsableJobTitle(atMatch[1])) {
-    title = cleanTitle(atMatch[1]);
-    companyName = atMatch[2].trim();
-  }
-
-  if (!title) {
-    const pipeMatch = nearby.match(
-      /([A-Z][^|\n]{2,80}?)\s*[|\-–—]\s*([A-Z][\w .&'-]{1,60})\s*$/,
-    );
-    if (
-      pipeMatch &&
-      isUsableJobTitle(pipeMatch[1]) &&
-      !isDigestAggregateTitle(pipeMatch[1])
-    ) {
-      title = cleanTitle(pipeMatch[1]);
-      companyName = pipeMatch[2].trim();
-    }
-  }
-
-  if (!title) {
-    const lines = body
-      .slice(windowStart, windowEnd)
-      .split(/\n+/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-    for (let i = lines.length - 1; i >= 0; i -= 1) {
-      const line = lines[i];
-      if (/^https?:\/\//i.test(line)) continue;
-      if (isDigestAggregateTitle(line)) continue;
-      if (isGarbageJobTitle(line)) continue;
-      if (!isUsableJobTitle(line)) continue;
-      if (line.length < 4 || line.length > 120) continue;
-      if (
-        /^(view|apply|remote|full.?time|part.?time|contract|location|company)\b/i.test(
-          line,
-        )
-      ) {
-        continue;
-      }
-      title = cleanTitle(line);
-      break;
-    }
-  }
-
-  const locationText = extractLocationHint('', '', nearby);
-  const employmentType = /\bfull[-\s]?time\b/i.test(nearby)
-    ? 'full_time'
-    : /\bpart[-\s]?time\b/i.test(nearby)
-      ? 'part_time'
-      : /\bcontract\b/i.test(nearby)
-        ? 'contract'
-        : null;
-
-  return {
-    title: title && isUsableJobTitle(title) ? title : null,
-    companyName:
-      companyName && !/^jobtogether$/i.test(companyName) ? companyName : null,
-    locationText,
-    employmentType,
-  };
-}
-
-/** Pull "Remote-USA" / "Remote (India)" style hints from alert subjects. */
-function extractLocationHint(
-  subject: string,
-  snippet: string,
-  bodyText: string,
-): string | null {
-  const haystack = [subject, snippet, bodyText.slice(0, 1500)]
-    .filter(Boolean)
-    .join('\n');
-
-  const patterns = [
-    /\bremote[\s/_-]*\(?(usa?|u\.s\.?a?|united states|india|canada|uk|europe|eu|worldwide|anywhere)\)?\b/i,
-    /\b\(?(usa?|u\.s\.?a?|united states|india|canada|uk)\)?[\s/_-]*remote\b/i,
-    /\b(work from anywhere|worldwide remote|remote worldwide)\b/i,
-    /\blocation\s*[:\-]\s*([^\n|,;]{3,60})/i,
-  ];
-
-  for (const pattern of patterns) {
-    const match = haystack.match(pattern);
-    if (match?.[0]) return match[0].replace(/\s+/g, ' ').trim().slice(0, 80);
-  }
-  return null;
 }

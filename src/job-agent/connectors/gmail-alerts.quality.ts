@@ -1,21 +1,37 @@
 /**
- * Detect titles that are tracking tokens / opaque IDs rather than real roles
- * (e.g. "9AcanJPI We4Uz6qlhXDgixNsgk=473" from Jobtogether click URLs).
+ * Detect titles that are tracking tokens / opaque IDs / email CTAs rather than
+ * real roles (e.g. "Learn More", "9AcanJPI…=473").
  */
 
 const ROLE_WORD_RE =
-  /\b(engineer|developer|designer|manager|analyst|scientist|lead|director|intern|founder|specialist|architect|consultant|recruiter|officer|associate|coordinator|executive|head|principal|staff|senior|junior|fullstack|full-stack|frontend|front-end|backend|back-end|devops|sre|product|marketing|sales|data|qa|mobile|ios|android|security|support|teacher|writer|editor|nurse|doctor|lawyer|accountant|ops|operations|research|swe|fte)\b/i;
+  /\b(engineer|developer|designer|manager|analyst|scientist|lead|director|intern|founder|specialist|architect|consultant|recruiter|officer|associate|coordinator|executive|head|principal|staff|senior|junior|fullstack|full-stack|frontend|front-end|backend|back-end|devops|sre|product|marketing|sales|data|qa|mobile|ios|android|security|support|teacher|writer|editor|nurse|doctor|lawyer|accountant|ops|operations|research|swe|fte|programmer|technician|administrator|sysadmin|pm|tpm|em|owner|partner|advisor|coach|trainer|chef|pilot)\b/i;
 
 /** Base64 / opaque token: needs padding `=` or long no-space random-looking slug. */
 const OPAQUE_TOKEN_RE =
   /^(?:[A-Za-z0-9+/]{10,}={1,2}\d*|[A-Za-z0-9+/]{16,}={0,2})$/;
 
+/** Email chrome / CTA copy that must never become a job title or company. */
+const CTA_OR_CHROME_RE =
+  /^(learn more|click here|click here to .+|view (job|role|posting|listing|opening)|apply now|apply here|see (more|details)|read more|continue|sign up|log in|login|unsubscribe|manage (email )?preferences|email preferences|update preferences|view in browser|open in (app|browser)|here|hi|hello|hey|dear|thanks|thank you|regards|best|ok|yes|no)$/i;
+
+const CTA_CONTAINS_RE =
+  /\b(unsubscribe|manage (your )?email preferences|email preferences|click here to (unsubscribe|manage)|view in browser|opting out)\b/i;
+
+export function isCtaOrChromeText(value: string | null | undefined): boolean {
+  const text = (value || '').trim();
+  if (!text) return true;
+  if (CTA_OR_CHROME_RE.test(text)) return true;
+  if (CTA_CONTAINS_RE.test(text)) return true;
+  return false;
+}
+
 export function isGarbageJobTitle(title: string | null | undefined): boolean {
   const value = (title || '').trim();
   if (!value) return true;
   if (value.length < 3) return true;
+  if (isCtaOrChromeText(value)) return true;
 
-  // Real role copy always wins.
+  // Real role copy always wins (after CTA check).
   if (ROLE_WORD_RE.test(value)) return false;
   if (/\bat\s+[A-Za-z]/i.test(value)) return false;
 
@@ -46,7 +62,7 @@ export function isGarbageJobTitle(title: string | null | undefined): boolean {
     words.length <= 3 &&
     vowelRatio < 0.18 &&
     letters >= 12 &&
-    (digits >= 1 || /[A-Z]/.test(compact) && /[a-z]/.test(compact))
+    (digits >= 1 || (/[A-Z]/.test(compact) && /[a-z]/.test(compact)))
   ) {
     return true;
   }
@@ -71,18 +87,52 @@ export function isGarbageJobTitle(title: string | null | undefined): boolean {
 /** Title is usable if it is not garbage and looks like human job copy. */
 export function isUsableJobTitle(title: string | null | undefined): boolean {
   const value = (title || '').trim();
-  if (!value || isGarbageJobTitle(value)) return false;
+  if (!value || isGarbageJobTitle(value) || isCtaOrChromeText(value)) {
+    return false;
+  }
   if (ROLE_WORD_RE.test(value)) return true;
   if (/\bat\s+[A-Z]/i.test(value)) return true;
   const words = value.split(/\s+/).filter(Boolean);
   if (
     words.length >= 2 &&
     words.every((w) => /^[A-Za-z][A-Za-z0-9+/#.&'-]*$/.test(w)) &&
-    words.some((w) => w.length >= 4)
+    words.some((w) => w.length >= 4) &&
+    !isCtaOrChromeText(value)
   ) {
     return true;
   }
   return false;
+}
+
+export function isUsableCompanyName(name: string | null | undefined): boolean {
+  const value = (name || '').trim();
+  if (!value || value.length < 2) return false;
+  if (isCtaOrChromeText(value)) return false;
+  if (/^(unknown company|unknown|n\/a|null|hi|hello|hey|dear)$/i.test(value)) {
+    return false;
+  }
+  const blocked = [
+    'gmail',
+    'googlemail',
+    'yahoo',
+    'outlook',
+    'hotmail',
+    'linkedin',
+    'indeed',
+    'glassdoor',
+    'jobtogether',
+    'wellfound',
+    'angel',
+    'otta',
+    'notifier',
+    'mail',
+    'email',
+    'news',
+    'noreply',
+    'no-reply',
+  ];
+  if (blocked.includes(value.toLowerCase())) return false;
+  return true;
 }
 
 /** Click-tracking / opaque redirect paths that never yield a real title. */
@@ -90,10 +140,20 @@ export function isTrackingOrOpaqueJobUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
     const path = parsed.pathname.toLowerCase();
+    const hostPath = `${parsed.host}${path}`;
+
+    if (
+      /(unsubscribe|preferenc|privacy|terms|support|settings\/email)/i.test(
+        hostPath,
+      )
+    ) {
+      return true;
+    }
+
     // Known ATS / job-board detail URLs are fine even when the last segment is numeric.
     if (
-      /(linkedin\.com\/jobs|indeed\.com|glassdoor\.com|lever\.co|greenhouse\.io|ashbyhq\.com|boards\.|\/jobs\/|\/job\/)/i.test(
-        parsed.host + path,
+      /(linkedin\.com\/jobs|indeed\.com|glassdoor\.com|lever\.co|greenhouse\.io|ashbyhq\.com|wellfound\.com\/jobs|angel\.co\/jobs|boards\.|\/jobs\/|\/job\/)/i.test(
+        hostPath,
       )
     ) {
       return false;
@@ -120,4 +180,26 @@ export function isTrackingOrOpaqueJobUrl(url: string): boolean {
   } catch {
     return true;
   }
+}
+
+/** Turn `5149742-full-stack-developer` into `Full Stack Developer`. */
+export function titleFromJobSlug(segment: string): string | null {
+  let decoded = decodeURIComponent(segment).trim();
+  if (!decoded) return null;
+  // Wellfound / board style: leading numeric id + slug
+  decoded = decoded.replace(/^\d{3,}[-_]+/, '');
+  decoded = decoded.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!decoded || decoded.length < 3) return null;
+  if (/^(job|jobs|apply|view|opening|r|c|l|click)$/i.test(decoded)) return null;
+  if (isGarbageJobTitle(decoded) || isCtaOrChromeText(decoded)) return null;
+
+  const titled = decoded
+    .split(' ')
+    .map((word) => {
+      if (/^(ios|ai|ml|qa|sre|fte|ui|ux)$/i.test(word)) return word.toUpperCase();
+      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+    })
+    .join(' ');
+
+  return isUsableJobTitle(titled) ? titled.slice(0, 120) : null;
 }

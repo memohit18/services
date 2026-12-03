@@ -4,7 +4,10 @@ import { LlmService } from '../../common/ai/llm.service';
 import { htmlToPlainText } from '../../common/utils/html-to-plain-text';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isDigestAggregateTitle } from '../connectors/gmail-alerts.digest';
-import { isGarbageJobTitle } from '../connectors/gmail-alerts.quality';
+import {
+  isCtaOrChromeText,
+  isGarbageJobTitle,
+} from '../connectors/gmail-alerts.quality';
 import { classifyEligibility } from '../pipelines/eligibility.util';
 import { buildMatchPrompt, MatchLlmSchema } from './match.schema';
 
@@ -91,15 +94,20 @@ export class MatchingService {
 
     const hardRejectReasons: string[] = [];
 
-    // Gmail weekly digests / opaque tracking titles must not appear as roles.
+    // Gmail digests / CTA chrome / opaque tracking titles must not appear as roles.
     if (
       isDigestAggregateTitle(posting.title) ||
-      isGarbageJobTitle(posting.title)
+      isGarbageJobTitle(posting.title) ||
+      isCtaOrChromeText(posting.title) ||
+      isCtaOrChromeText(posting.companyName)
     ) {
       hardRejectReasons.push(
         isDigestAggregateTitle(posting.title)
           ? 'digest_aggregate'
-          : 'garbage_title',
+          : isCtaOrChromeText(posting.title) ||
+              isCtaOrChromeText(posting.companyName)
+            ? 'cta_chrome'
+            : 'garbage_title',
       );
       if (posting.status !== 'rejected' && posting.status !== 'archived') {
         await this.prisma.jobPosting.update({

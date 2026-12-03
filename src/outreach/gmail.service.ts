@@ -285,12 +285,14 @@ export class GmailService {
       Math.max(Number(input?.maxResults ?? 20) || 20, 1),
       50,
     );
+    // Invite / alert mail only — preference/unsubscribe chrome is excluded.
     const query =
       (input?.query || '').trim() ||
       [
         'newer_than:21d',
+        '-subject:(unsubscribe OR "email preferences" OR "manage preferences")',
         '(',
-        'subject:(job alert OR "jobs for you" OR "new jobs" OR "recommended jobs" OR "job matches" OR "jobs you may like" OR "of the week" OR jobtogether)',
+        'subject:(invite OR invitation OR "job alert" OR "jobs for you" OR "new jobs" OR "recommended jobs" OR "job matches" OR "jobs you may like" OR "of the week" OR jobtogether OR "new role" OR wellfound)',
         'OR',
         'from:(linkedin.com OR linkedinemail.com OR indeedemail.com OR indeed.com OR glassdoor.com OR lev.el OR greenhouse-mail.io OR ashbyhq.com OR otta.com OR wellfound.com OR angel.co OR jobtogether.com OR notifier@)',
         ')',

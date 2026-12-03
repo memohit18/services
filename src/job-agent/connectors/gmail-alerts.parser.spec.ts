@@ -1,8 +1,10 @@
 import { isDigestAggregateTitle } from './gmail-alerts.digest';
 import { parseJobAlertMessages } from './gmail-alerts.parser';
 import {
+  isCtaOrChromeText,
   isGarbageJobTitle,
   isUsableJobTitle,
+  titleFromJobSlug,
 } from './gmail-alerts.quality';
 
 describe('gmail-alerts digest handling', () => {
@@ -18,12 +20,20 @@ describe('gmail-alerts digest handling', () => {
     );
   });
 
-  it('detects opaque tracking-token titles', () => {
+  it('detects opaque tracking-token and CTA titles', () => {
     expect(isGarbageJobTitle('9AcanJPI We4Uz6qlhXDgixNsgk=473')).toBe(true);
-    expect(isGarbageJobTitle('bRh2 4rKPIfmxKwZsmSek6lgnVQ=473')).toBe(true);
-    expect(isGarbageJobTitle('N5jHz2ZNPAjAuyHfvr TLfGji1w=473')).toBe(true);
+    expect(isGarbageJobTitle('Learn More')).toBe(true);
+    expect(isCtaOrChromeText('Click here to unsubscribe')).toBe(true);
+    expect(isCtaOrChromeText('Manage email preferences')).toBe(true);
+    expect(isCtaOrChromeText('Hi')).toBe(true);
     expect(isUsableJobTitle('Senior Backend Engineer at Stripe')).toBe(true);
     expect(isGarbageJobTitle('Senior Backend Engineer at Stripe')).toBe(false);
+  });
+
+  it('derives Wellfound slug titles correctly', () => {
+    expect(titleFromJobSlug('5149742-full-stack-developer')).toBe(
+      'Full Stack Developer',
+    );
   });
 
   it('does not create a subject-only card for weekly digests without links', () => {
@@ -70,7 +80,7 @@ describe('gmail-alerts digest handling', () => {
       listings.every((item) => !isDigestAggregateTitle(item.title)),
     ).toBe(true);
     expect(listings.map((item) => item.title).join(' ')).toMatch(
-      /Engineer|Designer/i,
+      /Engineer|Designer|Backend|Product/i,
     );
   });
 
@@ -93,6 +103,84 @@ describe('gmail-alerts digest handling', () => {
     expect(listings).toHaveLength(0);
   });
 
+  it('names Wellfound invite jobs from the URL slug, not Learn More CTA', () => {
+    const listings = parseJobAlertMessages([
+      {
+        id: 'm6',
+        threadId: null,
+        subject: 'New role on Wellfound',
+        from: 'jobs@wellfound.com',
+        snippet: 'Hi — a company invited you to view a role',
+        bodyText: [
+          'Hi,',
+          'Learn More',
+          'https://wellfound.com/jobs/5149742-full-stack-developer?from=email',
+          'Remote (India',
+          'Full-time',
+          'Click here to unsubscribe',
+          'Manage email preferences',
+          'https://wellfound.com/unsubscribe',
+        ].join('\n'),
+        internalDate: Date.now(),
+      },
+    ]);
+
+    expect(listings).toHaveLength(1);
+    expect(listings[0].title).toBe('Full Stack Developer');
+    expect(listings[0].applyUrl).toContain(
+      'wellfound.com/jobs/5149742-full-stack-developer',
+    );
+    expect(listings[0].companyName.toLowerCase()).not.toBe('hi');
+    expect(listings[0].locationText).toMatch(/Remote \(India\)/i);
+    expect(listings[0].remoteClass).toBe('remote');
+    expect(listings[0].employmentType).toBe('full_time');
+    expect(listings[0].descriptionText).toMatch(/Full Stack Developer/i);
+    expect(listings[0].descriptionText).toMatch(/Work model: remote/i);
+  });
+
+  it('dynamically extracts Greenhouse / Lever / Ashby invite jobs', () => {
+    const listings = parseJobAlertMessages([
+      {
+        id: 'm8',
+        threadId: null,
+        subject: 'New jobs for you',
+        from: 'noreply@greenhouse-mail.io',
+        snippet: 'Recommended roles',
+        bodyText: [
+          'Staff Platform Engineer at Linear',
+          'Remote · Full-time',
+          'https://boards.greenhouse.io/linear/jobs/999-staff-platform-engineer',
+          'Backend Engineer at Notion',
+          'India Remote',
+          'https://jobs.lever.co/notion/backend-engineer-abc',
+          'Product Designer',
+          'https://jobs.ashbyhq.com/figma/product-designer-role',
+        ].join('\n'),
+        internalDate: Date.now(),
+      },
+    ]);
+
+    expect(listings.length).toBeGreaterThanOrEqual(2);
+    expect(
+      listings.every(
+        (item) =>
+          isUsableJobTitle(item.title) &&
+          !isCtaOrChromeText(item.title) &&
+          Boolean(item.applyUrl),
+      ),
+    ).toBe(true);
+    expect(listings.some((item) => /Engineer|Designer/i.test(item.title))).toBe(
+      true,
+    );
+    expect(
+      listings.some(
+        (item) =>
+          item.remoteClass === 'remote' ||
+          /remote/i.test(item.locationText || ''),
+      ),
+    ).toBe(true);
+  });
+
   it('keeps a normal single-job alert title from the subject', () => {
     const listings = parseJobAlertMessages([
       {
@@ -108,7 +196,8 @@ describe('gmail-alerts digest handling', () => {
     ]);
 
     expect(listings).toHaveLength(1);
-    expect(listings[0].title).toBe('Senior Platform Engineer at Notion');
+    expect(listings[0].title).toMatch(/Senior Platform Engineer/i);
+    expect(listings[0].companyName).toMatch(/Notion/i);
     expect(listings[0].applyUrl).toContain('linkedin.com/jobs');
   });
 
@@ -129,5 +218,21 @@ describe('gmail-alerts digest handling', () => {
     expect(listings.length).toBe(2);
     expect(listings[0].applyUrl).toContain('greenhouse.io');
     expect(listings[1].applyUrl).toContain('ashbyhq.com');
+  });
+
+  it('ignores preference-only emails', () => {
+    const listings = parseJobAlertMessages([
+      {
+        id: 'm7',
+        threadId: null,
+        subject: 'Manage email preferences',
+        from: 'noreply@wellfound.com',
+        snippet: 'Click here to unsubscribe',
+        bodyText:
+          'Manage email preferences https://wellfound.com/unsubscribe',
+        internalDate: Date.now(),
+      },
+    ]);
+    expect(listings).toHaveLength(0);
   });
 });

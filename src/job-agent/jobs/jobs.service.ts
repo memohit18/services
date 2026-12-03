@@ -4,7 +4,10 @@ import { createHash } from 'crypto';
 import { htmlToPlainText } from '../../common/utils/html-to-plain-text';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isDigestAggregateTitle } from '../connectors/gmail-alerts.digest';
-import { isGarbageJobTitle } from '../connectors/gmail-alerts.quality';
+import {
+  isCtaOrChromeText,
+  isGarbageJobTitle,
+} from '../connectors/gmail-alerts.quality';
 import { MatchingService } from '../matching/matching.service';
 import {
   classifyForUser,
@@ -66,13 +69,18 @@ export class JobsService {
       }),
     ]);
 
-    // Hide digest wrappers + opaque tracking-token titles immediately.
+    // Hide digest wrappers, CTA chrome, and opaque tracking-token titles.
     const items = matches
-      .filter(
-        (match) =>
-          !isDigestAggregateTitle(match.jobPosting.title) &&
-          !isGarbageJobTitle(match.jobPosting.title),
-      )
+      .filter((match) => {
+        const title = match.jobPosting.title;
+        const company = match.jobPosting.companyName;
+        return (
+          !isDigestAggregateTitle(title) &&
+          !isGarbageJobTitle(title) &&
+          !isCtaOrChromeText(title) &&
+          !isCtaOrChromeText(company)
+        );
+      })
       .map((match) => withPlainDescription(match));
 
     return {
