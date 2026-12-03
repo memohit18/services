@@ -290,9 +290,9 @@ export class GmailService {
       [
         'newer_than:21d',
         '(',
-        'subject:(job alert OR "jobs for you" OR "new jobs" OR "recommended jobs" OR "job matches" OR "jobs you may like")',
+        'subject:(job alert OR "jobs for you" OR "new jobs" OR "recommended jobs" OR "job matches" OR "jobs you may like" OR "of the week" OR jobtogether)',
         'OR',
-        'from:(linkedin.com OR linkedinemail.com OR indeedemail.com OR indeed.com OR glassdoor.com OR lev.el OR greenhouse-mail.io OR ashbyhq.com OR otta.com OR wellfound.com OR angel.co OR notifier@)',
+        'from:(linkedin.com OR linkedinemail.com OR indeedemail.com OR indeed.com OR glassdoor.com OR lev.el OR greenhouse-mail.io OR ashbyhq.com OR otta.com OR wellfound.com OR angel.co OR jobtogether.com OR notifier@)',
         ')',
       ].join(' ');
 
@@ -591,14 +591,21 @@ function extractBodyText(payload?: GmailPayloadPart): string {
     .map(decodeGmailBody)
     .filter(Boolean)
     .join('\n');
+  // Preserve href targets before tag strip — weekly digests are often HTML-only
+  // and otherwise become a single subject-only "job" with no apply links.
   return html
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>/gi, ' $1 ')
+    .replace(/<a\b[^>]*\bhref\s*=\s*([^\s>]+)[^>]*>/gi, ' $1 ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/g, ' ')
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
+    .replace(/&#(\d+);/g, (_, code: string) =>
+      String.fromCharCode(Number(code)),
+    )
     .replace(/\s+/g, ' ')
     .trim();
 }

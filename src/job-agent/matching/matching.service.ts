@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { LlmService } from '../../common/ai/llm.service';
 import { htmlToPlainText } from '../../common/utils/html-to-plain-text';
 import { PrismaService } from '../../prisma/prisma.service';
+import { isDigestAggregateTitle } from '../connectors/gmail-alerts.digest';
 import { classifyEligibility } from '../pipelines/eligibility.util';
 import { buildMatchPrompt, MatchLlmSchema } from './match.schema';
 
@@ -88,6 +89,17 @@ export class MatchingService {
     }
 
     const hardRejectReasons: string[] = [];
+
+    // Gmail weekly digests / list emails must not appear as a single role card.
+    if (isDigestAggregateTitle(posting.title)) {
+      hardRejectReasons.push('digest_aggregate');
+      if (posting.status !== 'rejected' && posting.status !== 'archived') {
+        await this.prisma.jobPosting.update({
+          where: { id: posting.id },
+          data: { status: 'rejected' },
+        });
+      }
+    }
 
     if (liveEligibility.geoEligibility === 'ineligible') {
       hardRejectReasons.push('geo_ineligible');

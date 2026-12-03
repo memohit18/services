@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { createHash } from 'crypto';
 import { htmlToPlainText } from '../../common/utils/html-to-plain-text';
 import { PrismaService } from '../../prisma/prisma.service';
+import { isDigestAggregateTitle } from '../connectors/gmail-alerts.digest';
 import { MatchingService } from '../matching/matching.service';
 import {
   classifyForUser,
@@ -64,9 +65,14 @@ export class JobsService {
       }),
     ]);
 
+    // Hide digest-wrapper cards immediately (even before rematch rejects them).
+    const items = matches
+      .filter((match) => !isDigestAggregateTitle(match.jobPosting.title))
+      .map((match) => withPlainDescription(match));
+
     return {
-      items: matches.map((match) => withPlainDescription(match)),
-      total,
+      items,
+      total: Math.max(0, total - (matches.length - items.length)),
       page,
       limit,
     };

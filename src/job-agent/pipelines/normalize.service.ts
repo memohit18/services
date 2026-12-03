@@ -7,6 +7,7 @@ import {
 } from './eligibility-context';
 import { classifyEligibility } from './eligibility.util';
 import { buildJobFingerprint } from './fingerprint.util';
+import { isDigestAggregateTitle } from '../connectors/gmail-alerts.digest';
 import {
   domainFromUrl,
   normalizeCompanyName,
@@ -49,6 +50,10 @@ export class NormalizeService {
     if (!companyName) issues.push('missing_company');
     if (!posting.descriptionText && !posting.applyUrl && !posting.sourceUrl) {
       issues.push('missing_content');
+    }
+    // Weekly digest / list emails are not individual roles.
+    if (isDigestAggregateTitle(title || posting.title)) {
+      issues.push('digest_aggregate');
     }
 
     const eligibility = userId
@@ -106,7 +111,9 @@ export class NormalizeService {
     }
 
     const status =
-      issues.includes('missing_title') || issues.includes('missing_company')
+      issues.includes('missing_title') ||
+      issues.includes('missing_company') ||
+      issues.includes('digest_aggregate')
         ? 'rejected'
         : eligibility.geoEligibility === 'ineligible'
           ? 'rejected'
