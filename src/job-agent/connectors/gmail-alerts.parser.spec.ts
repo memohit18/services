@@ -1,5 +1,9 @@
 import { isDigestAggregateTitle } from './gmail-alerts.digest';
 import { parseJobAlertMessages } from './gmail-alerts.parser';
+import {
+  isGarbageJobTitle,
+  isUsableJobTitle,
+} from './gmail-alerts.quality';
 
 describe('gmail-alerts digest handling', () => {
   it('detects weekly / list aggregate titles', () => {
@@ -12,6 +16,14 @@ describe('gmail-alerts digest handling', () => {
     expect(isDigestAggregateTitle('Senior Backend Engineer at Acme')).toBe(
       false,
     );
+  });
+
+  it('detects opaque tracking-token titles', () => {
+    expect(isGarbageJobTitle('9AcanJPI We4Uz6qlhXDgixNsgk=473')).toBe(true);
+    expect(isGarbageJobTitle('bRh2 4rKPIfmxKwZsmSek6lgnVQ=473')).toBe(true);
+    expect(isGarbageJobTitle('N5jHz2ZNPAjAuyHfvr TLfGji1w=473')).toBe(true);
+    expect(isUsableJobTitle('Senior Backend Engineer at Stripe')).toBe(true);
+    expect(isGarbageJobTitle('Senior Backend Engineer at Stripe')).toBe(false);
   });
 
   it('does not create a subject-only card for weekly digests without links', () => {
@@ -57,7 +69,28 @@ describe('gmail-alerts digest handling', () => {
     expect(
       listings.every((item) => !isDigestAggregateTitle(item.title)),
     ).toBe(true);
-    expect(listings.map((item) => item.title).join(' ')).toMatch(/Engineer|Designer/i);
+    expect(listings.map((item) => item.title).join(' ')).toMatch(
+      /Engineer|Designer/i,
+    );
+  });
+
+  it('skips opaque click-tracker URLs that would become garbage titles', () => {
+    const listings = parseJobAlertMessages([
+      {
+        id: 'm5',
+        threadId: null,
+        subject: 'Your Top Job matches of the week - From Jobtogether',
+        from: 'alerts@jobtogether.com',
+        snippet: 'India Remote',
+        bodyText: [
+          'https://jobtogether.com/r/9AcanJPIWe4Uz6qlhXDgixNsgk=/473',
+          'https://jobtogether.com/r/bRh24rKPIfmxKwZsmSek6lgnVQ=/473',
+          'https://click.jobtogether.com/c/N5jHz2ZNPAjAuyHfvrTLfGji1w=473',
+        ].join('\n'),
+        internalDate: Date.now(),
+      },
+    ]);
+    expect(listings).toHaveLength(0);
   });
 
   it('keeps a normal single-job alert title from the subject', () => {
@@ -80,7 +113,6 @@ describe('gmail-alerts digest handling', () => {
   });
 
   it('extracts href URLs from HTML-ish digest bodies via preserved links', () => {
-    // Simulates text after gmail.service href preservation.
     const listings = parseJobAlertMessages([
       {
         id: 'm4',

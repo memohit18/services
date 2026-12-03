@@ -4,6 +4,7 @@ import { LlmService } from '../../common/ai/llm.service';
 import { htmlToPlainText } from '../../common/utils/html-to-plain-text';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isDigestAggregateTitle } from '../connectors/gmail-alerts.digest';
+import { isGarbageJobTitle } from '../connectors/gmail-alerts.quality';
 import { classifyEligibility } from '../pipelines/eligibility.util';
 import { buildMatchPrompt, MatchLlmSchema } from './match.schema';
 
@@ -90,9 +91,16 @@ export class MatchingService {
 
     const hardRejectReasons: string[] = [];
 
-    // Gmail weekly digests / list emails must not appear as a single role card.
-    if (isDigestAggregateTitle(posting.title)) {
-      hardRejectReasons.push('digest_aggregate');
+    // Gmail weekly digests / opaque tracking titles must not appear as roles.
+    if (
+      isDigestAggregateTitle(posting.title) ||
+      isGarbageJobTitle(posting.title)
+    ) {
+      hardRejectReasons.push(
+        isDigestAggregateTitle(posting.title)
+          ? 'digest_aggregate'
+          : 'garbage_title',
+      );
       if (posting.status !== 'rejected' && posting.status !== 'archived') {
         await this.prisma.jobPosting.update({
           where: { id: posting.id },

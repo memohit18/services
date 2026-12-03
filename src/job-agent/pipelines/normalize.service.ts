@@ -8,6 +8,7 @@ import {
 import { classifyEligibility } from './eligibility.util';
 import { buildJobFingerprint } from './fingerprint.util';
 import { isDigestAggregateTitle } from '../connectors/gmail-alerts.digest';
+import { isGarbageJobTitle } from '../connectors/gmail-alerts.quality';
 import {
   domainFromUrl,
   normalizeCompanyName,
@@ -54,6 +55,10 @@ export class NormalizeService {
     // Weekly digest / list emails are not individual roles.
     if (isDigestAggregateTitle(title || posting.title)) {
       issues.push('digest_aggregate');
+    }
+    // Opaque tracking tokens used as titles (e.g. base64 click IDs).
+    if (isGarbageJobTitle(title || posting.title)) {
+      issues.push('garbage_title');
     }
 
     const eligibility = userId
@@ -113,7 +118,8 @@ export class NormalizeService {
     const status =
       issues.includes('missing_title') ||
       issues.includes('missing_company') ||
-      issues.includes('digest_aggregate')
+      issues.includes('digest_aggregate') ||
+      issues.includes('garbage_title')
         ? 'rejected'
         : eligibility.geoEligibility === 'ineligible'
           ? 'rejected'

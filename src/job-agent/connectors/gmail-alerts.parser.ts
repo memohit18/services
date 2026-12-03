@@ -3,6 +3,11 @@ import {
   isDigestAggregateTitle,
   isDigestAlertMessage,
 } from './gmail-alerts.digest';
+import {
+  isGarbageJobTitle,
+  isTrackingOrOpaqueJobUrl,
+  isUsableJobTitle,
+} from './gmail-alerts.quality';
 import type { GmailDiscoveryMessage } from '../../outreach/gmail.service';
 
 const JOB_URL_RE = /https?:\/\/[^\s<>"'\)\]]+/gi;
@@ -35,6 +40,9 @@ export function parseJobAlertMessages(
       // Never invent a posting from a weekly/list subject — those cards are empty.
       if (digest || isDigestAggregateTitle(message.subject)) continue;
       if (!/job/i.test(message.subject)) continue;
+      const subjectTitle = cleanTitle(message.subject);
+      // Subject-only without a usable role title → skip (no real job detail).
+      if (!isUsableJobTitle(subjectTitle)) continue;
 
       const externalId = `gmail:${message.id}`;
       const locationText = extractLocationHint(
@@ -44,7 +52,7 @@ export function parseJobAlertMessages(
       );
       byExternalId.set(externalId, {
         externalId,
-        title: cleanTitle(message.subject),
+        title: subjectTitle,
         companyName: guessCompany(message.from, message.subject),
         locationText,
         descriptionText: message.snippet || message.bodyText.slice(0, 2000),
@@ -65,15 +73,25 @@ export function parseJobAlertMessages(
 
     const limit = digest ? MAX_DIGEST_URLS : MAX_SINGLE_URLS;
     for (const url of urls.slice(0, limit)) {
+      // Opaque click-trackers never resolve to a readable role — drop them.
+      if (isTrackingOrOpaqueJobUrl(url)) continue;
+
       const externalId = `gmail:${stableUrlKey(url)}`;
       if (byExternalId.has(externalId)) continue;
 
-      const extracted = extractListingNearUrl(message.bodyText || haystack, url);
-      const title = digest
-        ? extracted.title || titleFromUrl(url) || 'Job from Gmail alert'
-        : titleFromSubjectOrUrl(message.subject, url, extracted.title);
+      const extracted = extractListingNearUrl(
+        message.bodyText || haystack,
+        url,
+      );
+      const title = pickTitle({
+        digest,
+        subject: message.subject,
+        url,
+        nearbyTitle: extracted.title,
+      });
 
-      // Still looks like the digest wrapper — skip this URL slot.
+      // No usable human title → do not create a junk card.
+      if (!title || !isUsableJobTitle(title)) continue;
       if (isDigestAggregateTitle(title)) continue;
 
       const companyName =
@@ -93,7 +111,9 @@ export function parseJobAlertMessages(
           companyName !== 'Unknown company' ? `Company: ${companyName}` : null,
           locationText ? `Location: ${locationText}` : null,
           `Source email: ${message.from}`,
-          digest ? `Digest: ${cleanTitle(message.subject)}` : cleanTitle(message.subject),
+          digest
+            ? `Digest: ${cleanTitle(message.subject)}`
+            : cleanTitle(message.subject),
         ]
           .filter(Boolean)
           .join('\n'),
@@ -116,6 +136,33 @@ export function parseJobAlertMessages(
   return [...byExternalId.values()];
 }
 
+function pickTitle(input: {
+  digest: boolean;
+  subject: string;
+  url: string;
+  nearbyTitle?: string | null;
+}): string | null {
+  const nearby = input.nearbyTitle?.trim() || null;
+  if (nearby && isUsableJobTitle(nearby)) return nearby;
+
+  if (!input.digest) {
+    const cleaned = cleanTitle(input.subject);
+    if (
+      cleaned &&
+      !/^job alert/i.test(cleaned) &&
+      isUsableJobTitle(cleaned) &&
+      !isDigestAggregateTitle(cleaned)
+    ) {
+      return cleaned;
+    }
+  }
+
+  const fromUrl = titleFromUrl(input.url);
+  if (fromUrl && isUsableJobTitle(fromUrl)) return fromUrl;
+
+  return null;
+}
+
 function extractJobUrls(
   text: string,
   options: { digest: boolean },
@@ -128,7 +175,9 @@ function extractJobUrls(
     if (!url) continue;
     if (SKIP_URL_RE.test(url)) continue;
     const jobish =
-      JOBISH_HOST_RE.test(url) || /\/jobs?\b/i.test(url) || /\/apply\b/i.test(url);
+      JOBISH_HOST_RE.test(url) ||
+      /\/jobs?\b/i.test(url) ||
+      /\/apply\b/i.test(url);
     // Digests often link through aggregator hosts we don't know yet.
     if (!jobish && !options.digest) continue;
     if (!jobish && options.digest && !looksLikeJobLanding(url)) continue;
@@ -146,6 +195,7 @@ function looksLikeJobLanding(url: string): boolean {
     const path = parsed.pathname.toLowerCase();
     if (path === '/' || path.length < 2) return false;
     if (/(login|signup|about|blog|pricing|help)/i.test(path)) return false;
+    if (isTrackingOrOpaqueJobUrl(url)) return false;
     return path.split('/').filter(Boolean).length >= 1;
   } catch {
     return false;
@@ -218,28 +268,22 @@ function guessCompany(from: string, subject: string): string {
   return 'Unknown company';
 }
 
-function titleFromSubjectOrUrl(
-  subject: string,
-  url: string,
-  nearbyTitle?: string | null,
-): string {
-  if (nearbyTitle && !isDigestAggregateTitle(nearbyTitle)) {
-    return nearbyTitle;
-  }
-  const cleaned = cleanTitle(subject);
-  if (cleaned && !/^job alert/i.test(cleaned) && !isDigestAggregateTitle(cleaned)) {
-    return cleaned;
-  }
-  return titleFromUrl(url) || cleaned || 'Job from Gmail alert';
-}
-
 function titleFromUrl(url: string): string | null {
   try {
-    const path = new URL(url).pathname.split('/').filter(Boolean).pop() || '';
-    const decoded = decodeURIComponent(path).replace(/[-_]+/g, ' ').trim();
-    if (!decoded || decoded.length < 3) return null;
-    if (/^(job|jobs|apply|view|opening|id\d+)$/i.test(decoded)) return null;
-    return decoded.slice(0, 120);
+    const segments = new URL(url).pathname.split('/').filter(Boolean);
+    // Prefer slug segments that look like "senior-backend-engineer"
+    for (let i = segments.length - 1; i >= 0; i -= 1) {
+      const decoded = decodeURIComponent(segments[i])
+        .replace(/[-_]+/g, ' ')
+        .trim();
+      if (!decoded || decoded.length < 3) continue;
+      if (/^(job|jobs|apply|view|opening|id\d+|r|c|l|click)$/i.test(decoded)) {
+        continue;
+      }
+      if (isGarbageJobTitle(decoded)) continue;
+      if (isUsableJobTitle(decoded)) return decoded.slice(0, 120);
+    }
+    return null;
   } catch {
     return null;
   }
@@ -264,8 +308,8 @@ function extractListingNearUrl(
   employmentType: string | null;
 } {
   const idx = body.indexOf(url);
-  const windowStart = Math.max(0, (idx >= 0 ? idx : 0) - 280);
-  const windowEnd = idx >= 0 ? idx : Math.min(body.length, 280);
+  const windowStart = Math.max(0, (idx >= 0 ? idx : 0) - 320);
+  const windowEnd = idx >= 0 ? idx : Math.min(body.length, 320);
   const nearby = body.slice(windowStart, windowEnd).replace(/\s+/g, ' ').trim();
 
   let title: string | null = null;
@@ -274,7 +318,7 @@ function extractListingNearUrl(
   const atMatch = nearby.match(
     /([A-Z][^|\n]{2,80}?)\s+at\s+([A-Z][\w .&'-]{1,60})(?:\s*[-–—|,]|\s*$)/,
   );
-  if (atMatch) {
+  if (atMatch && isUsableJobTitle(atMatch[1])) {
     title = cleanTitle(atMatch[1]);
     companyName = atMatch[2].trim();
   }
@@ -283,7 +327,11 @@ function extractListingNearUrl(
     const pipeMatch = nearby.match(
       /([A-Z][^|\n]{2,80}?)\s*[|\-–—]\s*([A-Z][\w .&'-]{1,60})\s*$/,
     );
-    if (pipeMatch && !isDigestAggregateTitle(pipeMatch[1])) {
+    if (
+      pipeMatch &&
+      isUsableJobTitle(pipeMatch[1]) &&
+      !isDigestAggregateTitle(pipeMatch[1])
+    ) {
       title = cleanTitle(pipeMatch[1]);
       companyName = pipeMatch[2].trim();
     }
@@ -299,6 +347,8 @@ function extractListingNearUrl(
       const line = lines[i];
       if (/^https?:\/\//i.test(line)) continue;
       if (isDigestAggregateTitle(line)) continue;
+      if (isGarbageJobTitle(line)) continue;
+      if (!isUsableJobTitle(line)) continue;
       if (line.length < 4 || line.length > 120) continue;
       if (
         /^(view|apply|remote|full.?time|part.?time|contract|location|company)\b/i.test(
@@ -322,7 +372,7 @@ function extractListingNearUrl(
         : null;
 
   return {
-    title: title && !isDigestAggregateTitle(title) ? title : null,
+    title: title && isUsableJobTitle(title) ? title : null,
     companyName:
       companyName && !/^jobtogether$/i.test(companyName) ? companyName : null,
     locationText,
