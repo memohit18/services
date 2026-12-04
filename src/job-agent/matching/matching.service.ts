@@ -10,7 +10,16 @@ import {
 } from '../connectors/gmail-alerts.quality';
 import { DiscoveryPulseService } from '../discovery/discovery-pulse.service';
 import { classifyEligibility } from '../pipelines/eligibility.util';
+import {
+  feedbackHardRejectReasons,
+  parseFeedbackSignals,
+} from './feedback-signals.util';
 import { buildMatchPrompt, MatchLlmSchema } from './match.schema';
+
+export type MatchForUserOptions = {
+  /** When false, skip LLM soft scoring (used for fast preference re-sync). */
+  useLlm?: boolean;
+};
 
 function asStringArray(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
@@ -34,7 +43,13 @@ export class MatchingService {
     private readonly discoveryPulse: DiscoveryPulseService,
   ) {}
 
-  async matchForUser(userId: string, jobPostingId: string) {
+  async matchForUser(
+    userId: string,
+    jobPostingId: string,
+    options?: MatchForUserOptions,
+  ) {
+    const useLlm = options?.useLlm !== false;
+
     const [profile, preferences, skills, posting] = await Promise.all([
       this.prisma.careerProfile.findUnique({ where: { userId } }),
       this.prisma.careerPreference.findUnique({ where: { userId } }),
@@ -55,6 +70,11 @@ export class MatchingService {
     const preferredLocations = asStringArray(preferences?.preferredLocations);
     const skillNames = skills.map((skill) => skill.name);
     const remoteOnly = preferences?.remoteOnly ?? true;
+    const feedbackSignals = parseFeedbackSignals(preferences?.feedbackSignals);
+    const effectiveMinSalary = Math.max(
+      preferences?.minSalary ?? 0,
+      feedbackSignals.minSalaryFloor ?? 0,
+    ) || preferences?.minSalary;
 
     // Re-classify against this user's work auth (prefs → profile country → IN)
     // so shared postings and older scrapes can't bypass India/visa rules.
@@ -178,9 +198,9 @@ export class MatchingService {
 
     let salaryScore = 50;
     if (
-      preferences?.minSalary != null &&
+      effectiveMinSalary != null &&
       posting.salaryMax != null &&
-      posting.salaryMax < preferences.minSalary
+      posting.salaryMax < effectiveMinSalary
     ) {
       salaryScore = 10;
       hardRejectReasons.push('salary_below_min');
@@ -193,6 +213,17 @@ export class MatchingService {
     } else if (posting.salaryMin != null || posting.salaryMax != null) {
       salaryScore = 75;
     }
+
+    hardRejectReasons.push(
+      ...feedbackHardRejectReasons({
+        signals: feedbackSignals,
+        locationHaystack:
+          `${posting.locationText ?? ''} ${descriptionText}`.toLowerCase(),
+        descriptionHaystack:
+          `${posting.title} ${posting.companyName} ${descriptionText}`.toLowerCase(),
+        salaryMax: posting.salaryMax,
+      }),
+    );
 
     const hardRejected = hardRejectReasons.length > 0;
 
@@ -235,7 +266,7 @@ export class MatchingService {
         : `Hard-filtered: ${hardRejectReasons.join(', ')}`
       : `Deterministic score ${deterministicScore}`;
 
-    if (!hardRejected && this.llm.isConfigured()) {
+    if (useLlm && !hardRejected && this.llm.isConfigured()) {
       this.discoveryPulse.beginAiWork('match_scorer');
       try {
         const raw = await this.llm.generateJson<unknown>(
@@ -253,11 +284,17 @@ export class MatchingService {
               preferredSkills,
               preferredLocations,
               remoteOnly,
-              minSalary: preferences?.minSalary,
+              minSalary: effectiveMinSalary ?? preferences?.minSalary,
               maxSalary: preferences?.maxSalary,
               workAuthorizationCountries: asStringArray(
                 preferences?.workAuthorizationCountries,
               ),
+              feedbackSignals: {
+                avoidLocations: feedbackSignals.avoidLocations,
+                avoidNotes: feedbackSignals.avoidNotes.slice(-8),
+                minSalaryFloor: feedbackSignals.minSalaryFloor,
+                recent: feedbackSignals.recent.slice(-5),
+              },
             },
             skills: skillNames,
             job: {
@@ -309,7 +346,7 @@ export class MatchingService {
     const scoresJson = {
       ...deterministic,
       softScore,
-      llmUsed: this.llm.isConfigured() && !hardRejected,
+      llmUsed: useLlm && this.llm.isConfigured() && !hardRejected,
     };
 
     const match = await this.prisma.jobMatch.upsert({

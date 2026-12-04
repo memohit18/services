@@ -21,7 +21,9 @@ import {
   paginatedResponse,
   successResponse,
 } from '../../common/utils/api-response';
+import { ExploreFeedbackDto } from './dto/explore-feedback.dto';
 import { ImportJobDto } from './dto/import-job.dto';
+import { RecordExploreDto } from './dto/record-explore.dto';
 import { JobsService } from './jobs.service';
 
 class ListJobsQueryDto {
@@ -97,6 +99,47 @@ export class JobsController {
     return this.jobsService
       .importManual(user.userId, dto)
       .then((data) => successResponse(data, 'Job imported'));
+  }
+
+  @Get('pending-feedback')
+  @ApiOperation({
+    summary:
+      'List good-match roles the user explored and still need apply/skip feedback',
+  })
+  pendingFeedback(@CurrentUser() user: CurrentUserPayload) {
+    return this.jobsService
+      .listPendingExploreFeedback(user.userId)
+      .then((data) => successResponse(data));
+  }
+
+  @Post(':id/explore')
+  @ApiOperation({
+    summary:
+      'Record Source / View role / Open listing click for later apply feedback',
+  })
+  recordExplore(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RecordExploreDto,
+  ) {
+    return this.jobsService
+      .recordExplore(user.userId, id, dto.channel)
+      .then((data) => successResponse(data, 'Explore recorded'));
+  }
+
+  @Post(':id/explore-feedback')
+  @ApiOperation({
+    summary:
+      'Submit applied/skipped feedback after explore; skip triggers fast deterministic re-match',
+  })
+  exploreFeedback(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ExploreFeedbackDto,
+  ) {
+    return this.jobsService
+      .submitExploreFeedback(user.userId, id, dto)
+      .then((data) => successResponse(data, 'Explore feedback saved'));
   }
 
   @Post(':id/validate')

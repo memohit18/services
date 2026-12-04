@@ -1,13 +1,23 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { createHash } from 'crypto';
 import { htmlToPlainText } from '../../common/utils/html-to-plain-text';
 import { PrismaService } from '../../prisma/prisma.service';
+import { APPLICATION_STATUS } from '../applications/applications.service';
 import { isDigestAggregateTitle } from '../connectors/gmail-alerts.digest';
 import {
   isCtaOrChromeText,
   isGarbageJobTitle,
 } from '../connectors/gmail-alerts.quality';
+import {
+  applySkipFeedback,
+  parseFeedbackSignals,
+  type ExploreFeedbackReason,
+} from '../matching/feedback-signals.util';
 import { MatchingService } from '../matching/matching.service';
 import {
   classifyForUser,
@@ -15,9 +25,14 @@ import {
 } from '../pipelines/eligibility-context';
 import { buildJobFingerprint } from '../pipelines/fingerprint.util';
 import { PipelineService } from '../pipelines/pipeline.service';
+import type { ExploreFeedbackDto } from './dto/explore-feedback.dto';
+import type { ExploreChannel } from './dto/record-explore.dto';
 import { ImportJobDto } from './dto/import-job.dto';
 
 const MANUAL_SOURCE_KEY = 'manual';
+
+const GOOD_MATCH_RECS = new Set(['strong_apply', 'apply']);
+const FAST_REMATCH_LIMIT = 25;
 
 @Injectable()
 export class JobsService {
@@ -36,6 +51,8 @@ export class JobsService {
 
     const where: Prisma.JobMatchWhereInput = {
       userId,
+      // Hide roles the user already applied to or dismissed with explore feedback.
+      OR: [{ feedbackStatus: null }, { feedbackStatus: 'pending' }],
       jobPosting: query.status
         ? { status: query.status }
         : {
@@ -307,6 +324,336 @@ export class JobsService {
   async matchNow(userId: string, jobPostingId: string) {
     await this.ensureUserCanAccess(userId, jobPostingId);
     return this.matching.matchForUser(userId, jobPostingId);
+  }
+
+  /**
+   * Record that the user opened Source / View role / Open listing.
+   * Good matches enter pending feedback so we can ask on return.
+   */
+  async recordExplore(
+    userId: string,
+    jobPostingId: string,
+    channel: ExploreChannel,
+  ) {
+    await this.ensureUserCanAccess(userId, jobPostingId);
+
+    const existing = await this.prisma.jobMatch.findUnique({
+      where: { userId_jobPostingId: { userId, jobPostingId } },
+      select: {
+        id: true,
+        recommendation: true,
+        feedbackStatus: true,
+      },
+    });
+
+    if (!existing) {
+      throw new NotFoundException('Job not found for user');
+    }
+
+    // Already resolved — still refresh explore stamp, do not reopen feedback.
+    if (
+      existing.feedbackStatus === 'applied' ||
+      existing.feedbackStatus === 'dismissed'
+    ) {
+      return this.prisma.jobMatch.update({
+        where: { id: existing.id },
+        data: {
+          exploredAt: new Date(),
+          exploreChannel: channel,
+        },
+        include: {
+          jobPosting: {
+            select: {
+              id: true,
+              title: true,
+              companyName: true,
+              locationText: true,
+              salaryMin: true,
+              salaryMax: true,
+              salaryCurrency: true,
+              applyUrl: true,
+              sourceUrl: true,
+            },
+          },
+        },
+      });
+    }
+
+    const shouldAsk =
+      existing.feedbackStatus === 'pending' ||
+      GOOD_MATCH_RECS.has(existing.recommendation ?? '');
+
+    return this.prisma.jobMatch.update({
+      where: { id: existing.id },
+      data: {
+        exploredAt: new Date(),
+        exploreChannel: channel,
+        ...(shouldAsk
+          ? {
+              feedbackStatus: 'pending',
+            }
+          : {}),
+      },
+      include: {
+        jobPosting: {
+          select: {
+            id: true,
+            title: true,
+            companyName: true,
+            locationText: true,
+            salaryMin: true,
+            salaryMax: true,
+            salaryCurrency: true,
+            applyUrl: true,
+            sourceUrl: true,
+          },
+        },
+      },
+    });
+  }
+
+  async listPendingExploreFeedback(userId: string) {
+    const matches = await this.prisma.jobMatch.findMany({
+      where: {
+        userId,
+        feedbackStatus: 'pending',
+        exploredAt: { not: null },
+      },
+      orderBy: { exploredAt: 'desc' },
+      take: 10,
+      include: {
+        jobPosting: {
+          select: {
+            id: true,
+            title: true,
+            companyName: true,
+            locationText: true,
+            salaryMin: true,
+            salaryMax: true,
+            salaryCurrency: true,
+            applyUrl: true,
+            sourceUrl: true,
+          },
+        },
+      },
+    });
+
+    return matches;
+  }
+
+  /**
+   * Capture apply / skip after explore. Skip applies preference signals and
+   * re-scores the existing feed deterministically (no discovery + no LLM).
+   */
+  async submitExploreFeedback(
+    userId: string,
+    jobPostingId: string,
+    dto: ExploreFeedbackDto,
+  ) {
+    await this.ensureUserCanAccess(userId, jobPostingId);
+
+    const match = await this.prisma.jobMatch.findUnique({
+      where: { userId_jobPostingId: { userId, jobPostingId } },
+      include: {
+        jobPosting: true,
+      },
+    });
+    if (!match) {
+      throw new NotFoundException('Job not found for user');
+    }
+
+    if (dto.outcome === 'applied') {
+      const now = new Date();
+      await this.prisma.jobApplication.upsert({
+        where: {
+          userId_jobPostingId: { userId, jobPostingId },
+        },
+        create: {
+          userId,
+          jobPostingId,
+          status: APPLICATION_STATUS.submittedExternal,
+          submitMode: 'manual_confirmed',
+          submittedAt: now,
+          destinationUrl:
+            match.jobPosting.applyUrl ?? match.jobPosting.sourceUrl ?? undefined,
+        },
+        update: {
+          status: APPLICATION_STATUS.submittedExternal,
+          submitMode: 'manual_confirmed',
+          submittedAt: now,
+        },
+      });
+
+      const updated = await this.prisma.jobMatch.update({
+        where: { id: match.id },
+        data: {
+          feedbackStatus: 'applied',
+          feedbackReason: null,
+          feedbackMessage: dto.note?.trim() || null,
+          feedbackAt: now,
+          recommendation: match.recommendation ?? 'apply',
+        },
+        include: {
+          jobPosting: {
+            include: {
+              sources: {
+                include: {
+                  sourceDefinition: { select: { key: true, name: true } },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      return {
+        match: withPlainDescription(updated),
+        rematchedCount: 0,
+        preferencesUpdated: false,
+      };
+    }
+
+    const reason = dto.reason;
+    if (!reason) {
+      throw new BadRequestException('reason is required when skipping');
+    }
+    if (reason === 'custom' && !dto.message?.trim() && !dto.note?.trim()) {
+      throw new BadRequestException('message is required for custom skip');
+    }
+
+    const message = (dto.message ?? dto.note)?.trim() || undefined;
+    const preferences = await this.prisma.careerPreference.findUnique({
+      where: { userId },
+    });
+
+    const signals = applySkipFeedback({
+      existing: preferences?.feedbackSignals,
+      reason: reason as ExploreFeedbackReason,
+      message,
+      jobPostingId,
+      companyName: match.jobPosting.companyName,
+      locationText: match.jobPosting.locationText,
+      salaryMax: match.jobPosting.salaryMax,
+      salaryMin: match.jobPosting.salaryMin,
+    });
+
+    let preferencesUpdated = false;
+    if (preferences) {
+      const nextMinSalary =
+        signals.minSalaryFloor != null
+          ? Math.max(preferences.minSalary ?? 0, signals.minSalaryFloor)
+          : preferences.minSalary;
+
+      const preferRemote =
+        reason === 'location' ? true : preferences.remoteOnly;
+
+      await this.prisma.careerPreference.update({
+        where: { userId },
+        data: {
+          feedbackSignals: signals as unknown as Prisma.InputJsonValue,
+          minSalary: nextMinSalary,
+          remoteOnly: preferRemote,
+        },
+      });
+      preferencesUpdated = true;
+    } else {
+      // Still learn signals if prefs row is missing — create a minimal shell.
+      await this.prisma.careerPreference.create({
+        data: {
+          userId,
+          preferredRoles: [],
+          preferredLocations: [],
+          employmentTypes: ['full_time'],
+          workModes: ['remote'],
+          preferredSkills: [],
+          feedbackSignals: signals as unknown as Prisma.InputJsonValue,
+          minSalary: signals.minSalaryFloor,
+          remoteOnly: reason === 'location' ? true : true,
+        },
+      });
+      preferencesUpdated = true;
+    }
+
+    const dismissed = await this.prisma.jobMatch.update({
+      where: { id: match.id },
+      data: {
+        feedbackStatus: 'dismissed',
+        feedbackReason: reason,
+        feedbackMessage: message ?? null,
+        feedbackAt: new Date(),
+        recommendation: 'skip',
+        scoreTotal: 0,
+        rationale: `Skipped after explore: ${reason}${
+          message ? ` — ${message}` : ''
+        }`,
+        scoresJson: {
+          ...(typeof match.scoresJson === 'object' && match.scoresJson
+            ? (match.scoresJson as object)
+            : {}),
+          exploreDismissed: true,
+          feedbackReason: reason,
+        } as Prisma.InputJsonValue,
+      },
+      include: {
+        jobPosting: {
+          include: {
+            sources: {
+              include: {
+                sourceDefinition: { select: { key: true, name: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const rematchedCount = await this.rematchFeedFast(userId, {
+      excludeJobPostingId: jobPostingId,
+      limit: FAST_REMATCH_LIMIT,
+    });
+
+    return {
+      match: withPlainDescription(dismissed),
+      rematchedCount,
+      preferencesUpdated,
+      feedbackSignals: parseFeedbackSignals(signals),
+    };
+  }
+
+  /**
+   * Deterministic-only re-score of the current eligible feed.
+   * Intentionally skips LLM and discovery so explore feedback feels instant.
+   */
+  async rematchFeedFast(
+    userId: string,
+    options?: { excludeJobPostingId?: string; limit?: number },
+  ) {
+    const limit = options?.limit ?? FAST_REMATCH_LIMIT;
+    const matches = await this.prisma.jobMatch.findMany({
+      where: {
+        userId,
+        OR: [{ feedbackStatus: null }, { feedbackStatus: 'pending' }],
+        ...(options?.excludeJobPostingId
+          ? { jobPostingId: { not: options.excludeJobPostingId } }
+          : {}),
+        jobPosting: {
+          status: { notIn: ['rejected', 'archived'] },
+          geoEligibility: 'eligible',
+        },
+      },
+      orderBy: [{ scoreTotal: 'desc' }, { updatedAt: 'desc' }],
+      take: limit,
+      select: { jobPostingId: true },
+    });
+
+    let rematched = 0;
+    for (const item of matches) {
+      await this.matching.matchForUser(userId, item.jobPostingId, {
+        useLlm: false,
+      });
+      rematched += 1;
+    }
+    return rematched;
   }
 
   /**
