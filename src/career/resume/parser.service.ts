@@ -3,6 +3,11 @@ import { PDFParse } from 'pdf-parse';
 import { LlmService } from '../../common/ai/llm.service';
 import type { ParsedResumeResult } from '../types/career.types';
 import {
+  buildResumeEnhancePrompt,
+  EnhancedResumeSchema,
+  type EnhancedResumePayload,
+} from './resume-enhance.schema';
+import {
   buildResumeParsePrompt,
   ParsedResumeSchema,
   type ParsedResumePayload,
@@ -76,6 +81,30 @@ export class ResumeParserService {
     }
 
     return this.toResult(parsed.data);
+  }
+
+  async enhanceResumeContent(input: {
+    context: string;
+    current: unknown;
+    profileHint?: string | null;
+  }): Promise<EnhancedResumePayload> {
+    if (!this.llm.isConfigured()) {
+      throw new BadRequestException(
+        'LLM is not configured — cannot enhance resume content',
+      );
+    }
+    const prompt = buildResumeEnhancePrompt(input);
+    const raw = await this.llm.generateJson<unknown>(prompt);
+    const parsed = EnhancedResumeSchema.safeParse(raw);
+    if (!parsed.success) {
+      this.logger.warn(
+        `Resume enhance schema validation failed: ${parsed.error.message}`,
+      );
+      throw new BadRequestException(
+        'Could not produce an updated resume from the given context',
+      );
+    }
+    return parsed.data;
   }
 
   private toResult(payload: ParsedResumePayload): ParsedResumeResult {

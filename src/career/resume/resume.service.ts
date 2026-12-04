@@ -9,8 +9,10 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { R2StorageService } from '../../fitforge/media/uploads/services/r2-storage.service';
 import { UploadsService } from '../../fitforge/media/uploads/services/uploads.service';
+import { EnhanceResumeDto } from './dto/enhance-resume.dto';
 import { UploadResumeDto } from './dto/upload-resume.dto';
 import { ResumeParserService } from './parser.service';
+import { generateResumePdf } from './resume-pdf.generator';
 
 @Injectable()
 export class ResumeService {
@@ -261,5 +263,195 @@ export class ResumeService {
     ]);
 
     return this.prisma.resume.findUniqueOrThrow({ where: { id: resume.id } });
+  }
+
+  /**
+   * Apply context to the CV's structured content, render a clean PDF,
+   * store it as the new default resume, and return the download URL.
+   */
+  async enhanceAndExport(
+    userId: string,
+    resumeId: string,
+    dto: EnhanceResumeDto,
+  ) {
+    const resume = await this.prisma.resume.findFirst({
+      where: { id: resumeId, userId },
+    });
+    if (!resume) {
+      throw new NotFoundException('Resume not found');
+    }
+
+    const context = dto.context?.trim();
+    if (!context) {
+      throw new BadRequestException('Context is required');
+    }
+
+    let currentParsed = {
+      skills: resume.parsedSkills,
+      experience: resume.parsedExperience,
+      education: resume.parsedEducation,
+    };
+
+    const hasParsed =
+      (Array.isArray(resume.parsedSkills) && resume.parsedSkills.length > 0) ||
+      (Array.isArray(resume.parsedExperience) &&
+        resume.parsedExperience.length > 0) ||
+      (Array.isArray(resume.parsedEducation) &&
+        resume.parsedEducation.length > 0);
+
+    if (!hasParsed && resume.fileKey) {
+      try {
+        const buffer = await this.r2.getObjectBuffer(resume.fileKey);
+        const file = {
+          buffer,
+          mimetype: 'application/pdf',
+          originalname: `${resume.title || 'cv'}.pdf`,
+          size: buffer.length,
+        } as Express.Multer.File;
+        const text = await this.parser.extractText(file);
+        const parsed = await this.parser.parseResumeText(text);
+        currentParsed = {
+          skills: parsed.skills,
+          experience: parsed.experience,
+          education: parsed.education,
+        };
+      } catch (error) {
+        this.logger.warn(
+          `Could not re-parse base CV ${resume.id}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+
+    const profile = await this.prisma.careerProfile.findUnique({
+      where: { userId },
+    });
+    const profileHint = profile
+      ? [
+          profile.currentRole,
+          profile.currentCompany,
+          profile.city,
+          profile.country,
+          profile.phone,
+          profile.linkedinUrl,
+          profile.githubUrl,
+          profile.portfolioUrl,
+          profile.summary,
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : null;
+
+    const enhanced = await this.parser.enhanceResumeContent({
+      context,
+      current: currentParsed,
+      profileHint,
+    });
+
+    if (!enhanced.fullName && profile) {
+      // Prefer role as headline when name is missing from LLM output.
+      enhanced.headline =
+        enhanced.headline ||
+        [profile.currentRole, profile.currentCompany]
+          .filter(Boolean)
+          .join(' @ ') ||
+        enhanced.headline;
+      enhanced.phone = enhanced.phone || profile.phone || null;
+      enhanced.location =
+        enhanced.location ||
+        [profile.city, profile.country].filter(Boolean).join(', ') ||
+        null;
+      enhanced.links = [
+        ...(enhanced.links || []),
+        profile.linkedinUrl,
+        profile.githubUrl,
+        profile.portfolioUrl,
+      ].filter((item): item is string => Boolean(item));
+    }
+
+    const pdfBuffer = await generateResumePdf(enhanced);
+    const safeTitle = (
+      dto.title?.trim() ||
+      `${resume.title || 'CV'} (updated)`
+    ).slice(0, 180);
+    const fileKey = `uploads/${userId}/resumes/${randomUUID()}-enhanced.pdf`;
+    const uploaded = await this.r2.putObject(
+      fileKey,
+      pdfBuffer,
+      'application/pdf',
+    );
+
+    const maxVersion = await this.prisma.resume.aggregate({
+      where: { userId },
+      _max: { version: true },
+    });
+    const nextVersion = (maxVersion._max.version ?? 0) + 1;
+
+    const existingResumes = await this.prisma.resume.findMany({
+      where: { userId },
+      select: { id: true, fileKey: true },
+    });
+
+    const created = await this.prisma.resume.create({
+      data: {
+        userId,
+        title: safeTitle,
+        fileUrl: uploaded.url,
+        fileKey: uploaded.key,
+        version: nextVersion,
+        isDefault: true,
+        parsedSkills: enhanced.skills as unknown as Prisma.InputJsonValue,
+        parsedExperience:
+          enhanced.experience as unknown as Prisma.InputJsonValue,
+        parsedEducation:
+          enhanced.education as unknown as Prisma.InputJsonValue,
+      },
+    });
+
+    const resumePrefix = `uploads/${userId}/resumes/`;
+    if (existingResumes.length > 0) {
+      await this.prisma.resume.deleteMany({
+        where: {
+          userId,
+          id: {
+            in: existingResumes.map((entry) => entry.id),
+          },
+        },
+      });
+      await Promise.all(
+        existingResumes.map(async (entry) => {
+          if (!entry.fileKey?.startsWith(resumePrefix)) return;
+          try {
+            await this.r2.deleteObject(entry.fileKey);
+          } catch (error) {
+            this.logger.warn(
+              `Best-effort R2 delete failed for enhanced CV replace ${entry.fileKey}: ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            );
+          }
+        }),
+      );
+    }
+
+    return {
+      resumeId: created.id,
+      title: created.title,
+      version: created.version,
+      isDefault: created.isDefault,
+      fileUrl: created.fileUrl,
+      replaced: existingResumes.length > 0,
+      parsed: {
+        skills: created.parsedSkills,
+        experience: created.parsedExperience,
+        education: created.parsedEducation,
+      },
+      enhanced: {
+        fullName: enhanced.fullName ?? null,
+        headline: enhanced.headline ?? null,
+        summary: enhanced.summary ?? null,
+      },
+    };
   }
 }

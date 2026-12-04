@@ -81,14 +81,25 @@ export class SourcesController {
   }
 
   @Post('job-sources/:id/sync')
-  @ApiOperation({ summary: 'Enqueue a discovery sync for a connection' })
+  @ApiOperation({
+    summary:
+      'Enqueue discovery sync (job boards) or Apollo health refresh (people intel)',
+  })
   sync(
     @CurrentUser() user: CurrentUserPayload,
     @Param('id', ParseUUIDPipe) id: string,
   ) {
-    return this.sourcesService
-      .enqueueSync(user.userId, id)
-      .then((data) => successResponse(data, 'Sync enqueued'));
+    return this.sourcesService.enqueueSync(user.userId, id).then((data) => {
+      const healthOnly =
+        data &&
+        typeof data === 'object' &&
+        'healthOnly' in data &&
+        Boolean((data as { healthOnly?: boolean }).healthOnly);
+      return successResponse(
+        data,
+        healthOnly ? 'Apollo health refreshed' : 'Sync enqueued',
+      );
+    });
   }
 
   @Get('sync-runs')
