@@ -1,14 +1,44 @@
-import { Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
+  ApiProperty,
   ApiTags,
 } from '@nestjs/swagger';
+import { IsIn, IsOptional, IsString, MinLength } from 'class-validator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { CurrentUserPayload } from '../common/decorators/current-user.decorator';
 import { successResponse } from '../common/utils/api-response';
+import { ApolloClient } from './apollo.client';
 import { CompanyIntelService } from './company-intel.service';
 import { ProviderUsageService } from './provider-usage.service';
+
+class ConfigureApolloDto {
+  @ApiProperty({ description: 'Apollo API key (sent as x-api-key header)' })
+  @IsString()
+  @MinLength(8)
+  apiKey!: string;
+
+  /** Apollo rejects query api_key; header is the only supported mode. */
+  @ApiProperty({
+    required: false,
+    enum: ['header'],
+    default: 'header',
+    description: 'Auth placement — Apollo only supports header (x-api-key)',
+  })
+  @IsOptional()
+  @IsIn(['header'])
+  keyPlacement?: 'header';
+}
 
 @ApiTags('Company Intelligence')
 @ApiBearerAuth()
@@ -17,6 +47,7 @@ export class CompanyIntelController {
   constructor(
     private readonly companyIntelService: CompanyIntelService,
     private readonly providerUsage: ProviderUsageService,
+    private readonly apollo: ApolloClient,
   ) {}
 
   @Get('provider-usage')
@@ -25,6 +56,31 @@ export class CompanyIntelController {
     return this.providerUsage
       .getUsage('apollo')
       .then((data) => successResponse(data));
+  }
+
+  @Post('apollo-config')
+  @ApiOperation({
+    summary:
+      'Set Apollo API key for this process (x-api-key header). Prefer APOLLO_API_KEY in env for persistence.',
+  })
+  async configureApollo(@Body() dto: ConfigureApolloDto) {
+    const apiKey = dto.apiKey?.trim();
+    if (!apiKey) {
+      throw new BadRequestException('apiKey is required');
+    }
+    this.apollo.setRuntimeApiKey(apiKey);
+    const health = await this.apollo.healthCheck();
+    return successResponse(
+      {
+        configured: true,
+        healthy: health.healthy,
+        isLoggedIn: health.isLoggedIn,
+        authHeader: 'x-api-key',
+      },
+      health.isLoggedIn
+        ? 'Apollo key accepted'
+        : 'Apollo key set but auth/health did not confirm login',
+    );
   }
 
   @Get('by-job/:jobPostingId')
