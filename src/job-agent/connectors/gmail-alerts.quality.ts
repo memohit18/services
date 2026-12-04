@@ -132,6 +132,8 @@ export function isUsableCompanyName(name: string | null | undefined): boolean {
   const value = (name || '').trim();
   if (!value || value.length < 2) return false;
   if (isCtaOrChromeText(value)) return false;
+  if (/\band\s+\d+\s+more\s+jobs?\b/i.test(value)) return false;
+  if (/^new\s+jobs?\s*:/i.test(value)) return false;
   if (/^(unknown company|unknown|n\/a|null|hi|hello|hey|dear)$/i.test(value)) {
     return false;
   }

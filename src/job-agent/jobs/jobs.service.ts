@@ -51,8 +51,9 @@ export class JobsService {
 
     const where: Prisma.JobMatchWhereInput = {
       userId,
-      // Hide roles the user already applied to or dismissed with explore feedback.
-      OR: [{ feedbackStatus: null }, { feedbackStatus: 'pending' }],
+      // Keep applied visible so back/forth navigation still shows status.
+      // Dismissed (skipped with feedback) stays out of the feed.
+      NOT: { feedbackStatus: 'dismissed' },
       jobPosting: query.status
         ? { status: query.status }
         : {
@@ -86,24 +87,30 @@ export class JobsService {
       }),
     ]);
 
+    const withApps = await this.attachApplications(userId, matches);
+
     // Hide digest wrappers, CTA chrome, seniority-only, and opaque titles.
-    const items = matches
-      .filter((match) => {
-        const title = match.jobPosting.title;
-        const company = match.jobPosting.companyName;
-        if (isDigestAggregateTitle(title)) return false;
-        if (isGarbageJobTitle(title) || isCtaOrChromeText(title)) return false;
-        if (isCtaOrChromeText(company)) return false;
-        if (/^(senior|junior|staff|principal|lead)$/i.test(title.trim())) {
-          return false;
-        }
-        return true;
-      })
-      .map((match) => withPlainDescription(match));
+    const cleaned = withApps.filter((match) => {
+      const title = match.jobPosting.title;
+      const company = match.jobPosting.companyName;
+      if (isDigestAggregateTitle(title)) return false;
+      if (isDigestAggregateTitle(company)) return false;
+      if (/\band\s+\d+\s+more\s+jobs?\b/i.test(company)) return false;
+      if (isGarbageJobTitle(title) || isCtaOrChromeText(title)) return false;
+      if (isCtaOrChromeText(company)) return false;
+      if (/^(senior|junior|staff|principal|lead)$/i.test(title.trim())) {
+        return false;
+      }
+      return true;
+    });
+
+    // Collapse near-duplicates (same apply URL or same title+company).
+    const deduped = dedupeMatchesForFeed(cleaned);
+    const items = deduped.map((match) => withPlainDescription(match));
 
     return {
       items,
-      total: Math.max(0, total - (matches.length - items.length)),
+      total: Math.max(0, total - (withApps.length - items.length)),
       page,
       limit,
     };
@@ -132,7 +139,8 @@ export class JobsService {
       throw new NotFoundException('Job not found for user');
     }
 
-    return withPlainDescription(match);
+    const [enriched] = await this.attachApplications(userId, [match]);
+    return withPlainDescription(enriched ?? match);
   }
 
   async importManual(userId: string, dto: ImportJobDto) {
@@ -506,8 +514,10 @@ export class JobsService {
         },
       });
 
+      const [enriched] = await this.attachApplications(userId, [updated]);
+
       return {
-        match: withPlainDescription(updated),
+        match: withPlainDescription(enriched ?? updated),
         rematchedCount: 0,
         preferencesUpdated: false,
       };
@@ -793,6 +803,39 @@ export class JobsService {
     };
   }
 
+  private async attachApplications<
+    T extends { jobPostingId: string; feedbackStatus?: string | null },
+  >(userId: string, matches: T[]) {
+    if (!matches.length) return matches.map((match) => ({ ...match, application: null }));
+
+    const apps = await this.prisma.jobApplication.findMany({
+      where: {
+        userId,
+        jobPostingId: { in: matches.map((match) => match.jobPostingId) },
+      },
+      select: {
+        id: true,
+        jobPostingId: true,
+        status: true,
+        submittedAt: true,
+        updatedAt: true,
+      },
+    });
+    const byPosting = new Map(apps.map((app) => [app.jobPostingId, app]));
+
+    return matches.map((match) => {
+      const application = byPosting.get(match.jobPostingId) ?? null;
+      const applied =
+        match.feedbackStatus === 'applied' ||
+        application?.status === APPLICATION_STATUS.submittedExternal;
+      return {
+        ...match,
+        application,
+        applied,
+      };
+    });
+  }
+
   private async ensureUserCanAccess(userId: string, jobPostingId: string) {
     const match = await this.prisma.jobMatch.findUnique({
       where: {
@@ -837,6 +880,77 @@ function withPlainDescription<
       descriptionText: htmlToPlainText(match.jobPosting.descriptionText),
     },
   };
+}
+
+function normalizeDedupePart(value: string | null | undefined) {
+  return (value ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+function hostPathKey(url: string | null | undefined) {
+  if (!url) return '';
+  try {
+    const parsed = new URL(url);
+    return `${parsed.host}${parsed.pathname}`.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function matchDedupeKey(match: {
+  jobPosting: {
+    title: string;
+    companyName: string;
+    applyUrl?: string | null;
+    sourceUrl?: string | null;
+  };
+}) {
+  const urlKey = hostPathKey(
+    match.jobPosting.applyUrl ?? match.jobPosting.sourceUrl,
+  );
+  if (urlKey) return `url:${urlKey}`;
+  return `tc:${normalizeDedupePart(match.jobPosting.title)}|${normalizeDedupePart(
+    match.jobPosting.companyName,
+  )}`;
+}
+
+function dedupeMatchesForFeed<
+  T extends {
+    scoreTotal?: number | null;
+    updatedAt?: Date | string;
+    applied?: boolean;
+    jobPosting: {
+      title: string;
+      companyName: string;
+      applyUrl?: string | null;
+      sourceUrl?: string | null;
+    };
+  },
+>(matches: T[]): T[] {
+  const best = new Map<string, T>();
+  for (const match of matches) {
+    const key = matchDedupeKey(match);
+    const existing = best.get(key);
+    if (!existing) {
+      best.set(key, match);
+      continue;
+    }
+    const existingScore = existing.scoreTotal ?? -1;
+    const nextScore = match.scoreTotal ?? -1;
+    const preferNext =
+      (match.applied && !existing.applied) ||
+      nextScore > existingScore ||
+      (nextScore === existingScore &&
+        new Date(match.updatedAt ?? 0).getTime() >
+          new Date(existing.updatedAt ?? 0).getTime());
+    if (preferNext) best.set(key, match);
+  }
+  return [...best.values()].sort(
+    (a, b) => (b.scoreTotal ?? 0) - (a.scoreTotal ?? 0),
+  );
 }
 
 function inferTitle(description: string) {

@@ -349,7 +349,10 @@ function stableUrlKey(url: string): string {
 function guessCompany(from: string, subject: string): string {
   const atMatch = subject.match(/\bat\s+([A-Z][\w .&'-]{1,60})/);
   if (atMatch?.[1]) {
-    const name = atMatch[1].trim();
+    const name = atMatch[1]
+      .replace(/\s+and\s+\d+\s+more\s+jobs?\b.*$/i, '')
+      .replace(/\s+[-–—|].*$/, '')
+      .trim();
     if (isUsableCompanyName(name) && !isDigestAggregateTitle(name)) {
       return name;
     }

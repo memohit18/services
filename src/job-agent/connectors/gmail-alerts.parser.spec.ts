@@ -15,6 +15,11 @@ describe('gmail-alerts digest handling', () => {
       ),
     ).toBe(true);
     expect(isDigestAggregateTitle('5 new jobs for you')).toBe(true);
+    expect(
+      isDigestAggregateTitle(
+        'New jobs: Full Stack Developer at Steinn Labs and 1 more jobs',
+      ),
+    ).toBe(true);
     expect(isDigestAggregateTitle('Senior Backend Engineer at Acme')).toBe(
       false,
     );

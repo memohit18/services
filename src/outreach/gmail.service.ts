@@ -272,7 +272,7 @@ export class GmailService {
    */
   async listDiscoveryMessages(
     userId: string,
-    input?: { query?: string; maxResults?: number },
+    input?: { query?: string; maxResults?: number; lookbackDays?: number },
   ): Promise<GmailDiscoveryMessage[]> {
     const { client, connection } = await this.getAuthorizedClient(userId);
     if (!scopesIncludeGmailReadonly(connection.scopes)) {
@@ -282,14 +282,19 @@ export class GmailService {
     }
 
     const maxResults = Math.min(
-      Math.max(Number(input?.maxResults ?? 20) || 20, 1),
-      50,
+      Math.max(Number(input?.maxResults ?? 40) || 40, 1),
+      100,
+    );
+    const lookbackDays = Math.min(
+      Math.max(Number(input?.lookbackDays ?? 3) || 3, 1),
+      30,
     );
     // Invite / alert mail only — preference/unsubscribe chrome is excluded.
+    // Default lookback is last 3 days so Sync stays fresh and fast.
     const query =
       (input?.query || '').trim() ||
       [
-        'newer_than:21d',
+        `newer_than:${lookbackDays}d`,
         '-subject:(unsubscribe OR "email preferences" OR "manage preferences")',
         '(',
         'subject:(invite OR invitation OR "job alert" OR "jobs for you" OR "new jobs" OR "recommended jobs" OR "job matches" OR "jobs you may like" OR "of the week" OR jobtogether OR "new role" OR wellfound)',

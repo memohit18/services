@@ -1,4 +1,5 @@
 import type { DiscoveredListing } from './connector.types';
+import { isDigestAggregateTitle } from './gmail-alerts.digest';
 import {
   isCtaOrChromeText,
   isGarbageJobTitle,
@@ -23,6 +24,9 @@ export function validateListingForFeed(
   const applyUrl = (listing.applyUrl || listing.sourceUrl || '').trim();
 
   if (!title) return { ok: false, reason: 'missing_title' };
+  if (isDigestAggregateTitle(title)) {
+    return { ok: false, reason: 'digest_aggregate_title' };
+  }
   if (isCtaOrChromeText(title) || isGarbageJobTitle(title)) {
     return { ok: false, reason: 'invalid_title' };
   }
