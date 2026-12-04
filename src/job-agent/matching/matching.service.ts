@@ -15,6 +15,10 @@ import {
   parseFeedbackSignals,
 } from './feedback-signals.util';
 import { buildMatchPrompt, MatchLlmSchema } from './match.schema';
+import {
+  resolveSalaryTarget,
+  scoreSalaryAgainstTarget,
+} from './salary-target.util';
 
 export type MatchForUserOptions = {
   /** When false, skip LLM soft scoring (used for fast preference re-sync). */
@@ -71,10 +75,15 @@ export class MatchingService {
     const skillNames = skills.map((skill) => skill.name);
     const remoteOnly = preferences?.remoteOnly ?? true;
     const feedbackSignals = parseFeedbackSignals(preferences?.feedbackSignals);
-    const effectiveMinSalary = Math.max(
-      preferences?.minSalary ?? 0,
-      feedbackSignals.minSalaryFloor ?? 0,
-    ) || preferences?.minSalary;
+    const salaryTarget = resolveSalaryTarget({
+      preferenceMinSalary: preferences?.minSalary,
+      preferenceMaxSalary: preferences?.maxSalary,
+      currentCtc: profile?.currentCtc,
+      expectedMinCtc: profile?.expectedMinCtc,
+      expectedMaxCtc: profile?.expectedMaxCtc,
+      feedbackMinSalaryFloor: feedbackSignals.minSalaryFloor,
+    });
+    const effectiveMinSalary = salaryTarget.floor;
 
     // Re-classify against this user's work auth (prefs → profile country → IN)
     // so shared postings and older scrapes can't bypass India/visa rules.
@@ -196,22 +205,14 @@ export class MatchingService {
         ? 70
         : 40;
 
-    let salaryScore = 50;
-    if (
-      effectiveMinSalary != null &&
-      posting.salaryMax != null &&
-      posting.salaryMax < effectiveMinSalary
-    ) {
-      salaryScore = 10;
-      hardRejectReasons.push('salary_below_min');
-    } else if (
-      preferences?.maxSalary != null &&
-      posting.salaryMin != null &&
-      posting.salaryMin > preferences.maxSalary
-    ) {
-      salaryScore = 20;
-    } else if (posting.salaryMin != null || posting.salaryMax != null) {
-      salaryScore = 75;
+    const salaryEval = scoreSalaryAgainstTarget({
+      target: salaryTarget,
+      salaryMin: posting.salaryMin,
+      salaryMax: posting.salaryMax,
+    });
+    let salaryScore = salaryEval.salaryScore;
+    if (salaryEval.hardReject && salaryEval.reason) {
+      hardRejectReasons.push(salaryEval.reason);
     }
 
     hardRejectReasons.push(
@@ -254,6 +255,7 @@ export class MatchingService {
       locationScore,
       locationHits,
       salaryScore,
+      salaryTarget,
       deterministicScore,
       recommendation,
     };
@@ -285,7 +287,12 @@ export class MatchingService {
               preferredLocations,
               remoteOnly,
               minSalary: effectiveMinSalary ?? preferences?.minSalary,
-              maxSalary: preferences?.maxSalary,
+              maxSalary: salaryTarget.ceiling ?? preferences?.maxSalary,
+              currentCtc: profile?.currentCtc,
+              expectedMinCtc: profile?.expectedMinCtc,
+              expectedMaxCtc: profile?.expectedMaxCtc,
+              salaryTargetMode: salaryTarget.mode,
+              salaryMargin: salaryTarget.margin,
               workAuthorizationCountries: asStringArray(
                 preferences?.workAuthorizationCountries,
               ),
@@ -304,6 +311,9 @@ export class MatchingService {
               remoteClass: posting.remoteClass,
               geoEligibility: posting.geoEligibility,
               employmentType: posting.employmentType,
+              salaryMin: posting.salaryMin,
+              salaryMax: posting.salaryMax,
+              salaryCurrency: posting.salaryCurrency,
               descriptionText: descriptionText.slice(0, 4000),
             },
             deterministic,
