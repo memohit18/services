@@ -24,6 +24,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import type { CurrentUserPayload } from '../../common/decorators/current-user.decorator';
 import { successResponse } from '../../common/utils/api-response';
 import { EnhanceResumeDto } from './dto/enhance-resume.dto';
+import { ExportEnhancedResumeDto } from './dto/export-enhanced-resume.dto';
 import { IngestResumeFromUploadDto } from './dto/ingest-resume.dto';
 import { UploadResumeDto } from './dto/upload-resume.dto';
 import { ResumeService } from './resume.service';
@@ -116,10 +117,40 @@ export class ResumeController {
       .then((data) => successResponse(data));
   }
 
+  @Post(':id/enhance/preview')
+  @ApiOperation({
+    summary:
+      'Preview ATS-structured CV draft from context (no PDF generated yet)',
+  })
+  previewEnhance(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: EnhanceResumeDto,
+  ) {
+    return this.resumeService
+      .previewEnhance(user.userId, id, dto)
+      .then((data) => successResponse(data, 'CV draft ready for preview'));
+  }
+
+  @Post(':id/enhance/export')
+  @ApiOperation({
+    summary:
+      'Export an approved ATS draft as PDF, store it, and return the download URL',
+  })
+  exportEnhance(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ExportEnhancedResumeDto,
+  ) {
+    return this.resumeService
+      .exportEnhancedDraft(user.userId, id, dto)
+      .then((data) => successResponse(data, 'CV updated and exported'));
+  }
+
   @Post(':id/enhance')
   @ApiOperation({
     summary:
-      'Enhance CV content from context, generate an updated PDF, store it, and return the export URL',
+      'One-shot enhance + export (prefer /enhance/preview then /enhance/export)',
   })
   enhance(
     @CurrentUser() user: CurrentUserPayload,

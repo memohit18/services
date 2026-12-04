@@ -1,4 +1,6 @@
 import {
+  BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
@@ -32,6 +34,178 @@ export class CompanyIntelService {
     private readonly backgroundTasks: BackgroundTasksService,
     private readonly apollo: ApolloClient,
   ) {}
+
+  /**
+   * Set runtime Apollo key, health-check, and upsert Discovery connection row.
+   * Never persists the raw API key.
+   */
+  async configureApolloKey(userId: string, apiKeyRaw: string) {
+    const apiKey = apiKeyRaw?.trim();
+    if (!apiKey || apiKey.length < 8) {
+      throw new BadRequestException('apiKey is required');
+    }
+
+    this.apollo.setRuntimeApiKey(apiKey);
+
+    let health = { healthy: false, isLoggedIn: false };
+    let healthError: string | null = null;
+    try {
+      health = await this.apollo.healthCheck();
+    } catch (error) {
+      healthError =
+        error instanceof Error ? error.message.slice(0, 280) : 'Apollo health failed';
+      this.logger.warn(`Apollo health check failed: ${healthError}`);
+    }
+
+    const connection = await this.upsertApolloPeopleConnection(userId, health, {
+      lastError: healthError,
+    });
+
+    return {
+      configured: true,
+      healthy: health.healthy,
+      isLoggedIn: health.isLoggedIn,
+      authHeader: 'x-api-key' as const,
+      connectionId: connection.id,
+      healthStatus: connection.healthStatus,
+    };
+  }
+
+  async refreshApolloConnectionHealth(userId: string, connectionId: string) {
+    const connection = await this.prisma.userJobSourceConnection.findFirst({
+      where: { id: connectionId, userId },
+      include: { sourceDefinition: true },
+    });
+    if (!connection || connection.sourceDefinition.key !== 'apollo') {
+      throw new NotFoundException('Apollo connection not found');
+    }
+
+    if (!this.apollo.isConfigured()) {
+      await this.prisma.userJobSourceConnection.update({
+        where: { id: connection.id },
+        data: {
+          healthStatus: 'unhealthy',
+          lastErrorAt: new Date(),
+          lastError:
+            'Apollo API key not configured for this process — use Manual import → Apollo',
+        },
+      });
+      throw new ConflictException(
+        'Apollo API key not configured for this process',
+      );
+    }
+
+    try {
+      const health = await this.apollo.healthCheck();
+      const updated = await this.upsertApolloPeopleConnection(userId, health);
+      return {
+        taskId: null as string | null,
+        syncRunId: null as string | null,
+        connectionId: updated.id,
+        status: 'succeeded' as const,
+        healthOnly: true,
+        healthy: health.healthy,
+        isLoggedIn: health.isLoggedIn,
+      };
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Apollo health check failed';
+      await this.prisma.userJobSourceConnection.update({
+        where: { id: connection.id },
+        data: {
+          healthStatus: 'unhealthy',
+          lastErrorAt: new Date(),
+          lastError: message.slice(0, 500),
+        },
+      });
+      throw error;
+    }
+  }
+
+  async upsertApolloPeopleConnection(
+    userId: string,
+    health: { healthy: boolean; isLoggedIn: boolean },
+    opts?: { lastError?: string | null },
+  ) {
+    const definition = await this.prisma.jobSourceDefinition.upsert({
+      where: { key: 'apollo' },
+      create: {
+        key: 'apollo',
+        name: 'Apollo people data',
+        category: 'people_intel',
+        description:
+          'Company people coverage via Apollo (x-api-key header only)',
+        isActive: true,
+        requiresApiKey: true,
+        requiresOAuth: false,
+      },
+      update: {
+        isActive: true,
+        name: 'Apollo people data',
+        category: 'people_intel',
+        requiresApiKey: true,
+        description:
+          'Company people coverage via Apollo (x-api-key header only)',
+      },
+    });
+
+    const healthStatus =
+      health.healthy && health.isLoggedIn
+        ? 'healthy'
+        : health.healthy
+          ? 'degraded'
+          : 'unhealthy';
+
+    const configJson = {
+      configured: true,
+      authHeader: 'x-api-key',
+    } as Prisma.InputJsonValue;
+
+    const errorMessage =
+      healthStatus === 'healthy'
+        ? null
+        : opts?.lastError ||
+          'Apollo auth/health did not confirm login';
+
+    const existing = await this.prisma.userJobSourceConnection.findFirst({
+      where: {
+        userId,
+        sourceDefinitionId: definition.id,
+        name: 'default',
+      },
+    });
+
+    if (existing) {
+      return this.prisma.userJobSourceConnection.update({
+        where: { id: existing.id },
+        data: {
+          enabled: true,
+          healthStatus,
+          configJson,
+          lastSuccessAt:
+            healthStatus === 'healthy' ? new Date() : existing.lastSuccessAt,
+          lastErrorAt: healthStatus === 'healthy' ? null : new Date(),
+          lastError: errorMessage,
+        },
+        include: { sourceDefinition: true },
+      });
+    }
+
+    return this.prisma.userJobSourceConnection.create({
+      data: {
+        userId,
+        sourceDefinitionId: definition.id,
+        name: 'default',
+        enabled: true,
+        healthStatus,
+        configJson,
+        lastSuccessAt: healthStatus === 'healthy' ? new Date() : null,
+        lastErrorAt: healthStatus === 'healthy' ? null : new Date(),
+        lastError: errorMessage,
+      },
+      include: { sourceDefinition: true },
+    });
+  }
 
   async getCompany(companyId: string) {
     const company = await this.prisma.company.findUnique({

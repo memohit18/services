@@ -1,13 +1,4 @@
-import {
-  BadRequestException,
-  Body,
-  Controller,
-  Get,
-  Param,
-  ParseUUIDPipe,
-  Post,
-  Query,
-} from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -18,8 +9,6 @@ import { IsIn, IsOptional, IsString, MinLength } from 'class-validator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { CurrentUserPayload } from '../common/decorators/current-user.decorator';
 import { successResponse } from '../common/utils/api-response';
-import { SourcesService } from '../job-agent/sources/sources.service';
-import { ApolloClient } from './apollo.client';
 import { CompanyIntelService } from './company-intel.service';
 import { ProviderUsageService } from './provider-usage.service';
 
@@ -48,8 +37,6 @@ export class CompanyIntelController {
   constructor(
     private readonly companyIntelService: CompanyIntelService,
     private readonly providerUsage: ProviderUsageService,
-    private readonly apollo: ApolloClient,
-    private readonly sources: SourcesService,
   ) {}
 
   @Get('provider-usage')
@@ -69,28 +56,15 @@ export class CompanyIntelController {
     @CurrentUser() user: CurrentUserPayload,
     @Body() dto: ConfigureApolloDto,
   ) {
-    const apiKey = dto.apiKey?.trim();
-    if (!apiKey) {
-      throw new BadRequestException('apiKey is required');
-    }
-    this.apollo.setRuntimeApiKey(apiKey);
-    const health = await this.apollo.healthCheck();
-    const connection = await this.sources.upsertApolloPeopleConnection(
+    const data = await this.companyIntelService.configureApolloKey(
       user.userId,
-      health,
+      dto.apiKey,
     );
     return successResponse(
-      {
-        configured: true,
-        healthy: health.healthy,
-        isLoggedIn: health.isLoggedIn,
-        authHeader: 'x-api-key',
-        connectionId: connection.id,
-        healthStatus: connection.healthStatus,
-      },
-      health.isLoggedIn
+      data,
+      data.isLoggedIn
         ? 'Apollo key accepted'
-        : 'Apollo key set but auth/health did not confirm login',
+        : 'Apollo key saved — health did not confirm login (connection still listed)',
     );
   }
 

@@ -10,8 +10,14 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { R2StorageService } from '../../fitforge/media/uploads/services/r2-storage.service';
 import { UploadsService } from '../../fitforge/media/uploads/services/uploads.service';
 import { EnhanceResumeDto } from './dto/enhance-resume.dto';
+import { ExportEnhancedResumeDto } from './dto/export-enhanced-resume.dto';
 import { UploadResumeDto } from './dto/upload-resume.dto';
 import { ResumeParserService } from './parser.service';
+import { validateAtsResume } from './resume-ats';
+import {
+  EnhancedResumeSchema,
+  type EnhancedResumePayload,
+} from './resume-enhance.schema';
 import { generateResumePdf } from './resume-pdf.generator';
 
 @Injectable()
@@ -266,14 +272,83 @@ export class ResumeService {
   }
 
   /**
-   * Apply context to the CV's structured content, render a clean PDF,
-   * store it as the new default resume, and return the download URL.
+   * LLM draft only — no PDF/R2 work. Lets the UI preview before export.
    */
+  async previewEnhance(
+    userId: string,
+    resumeId: string,
+    dto: EnhanceResumeDto,
+  ) {
+    const draft = await this.buildEnhancedDraft(userId, resumeId, dto.context);
+    const ats = validateAtsResume(draft);
+    return {
+      resumeId,
+      draft,
+      ats,
+    };
+  }
+
+  /**
+   * Export an already-previewed / edited ATS draft as PDF (replaces prior CVs).
+   */
+  async exportEnhancedDraft(
+    userId: string,
+    resumeId: string,
+    dto: ExportEnhancedResumeDto,
+  ) {
+    const base = await this.prisma.resume.findFirst({
+      where: { id: resumeId, userId },
+      select: { id: true, title: true },
+    });
+    if (!base) {
+      throw new NotFoundException('Resume not found');
+    }
+
+    const parsed = EnhancedResumeSchema.safeParse(dto.draft);
+    if (!parsed.success) {
+      throw new BadRequestException('Invalid resume draft for export');
+    }
+    const enhanced = parsed.data;
+    const ats = validateAtsResume(enhanced);
+    if (!ats.ready) {
+      throw new BadRequestException(
+        `Draft is not ATS-ready: ${ats.checks
+          .filter((c) => c.severity === 'error' && !c.pass)
+          .map((c) => c.message)
+          .join('; ')}`,
+      );
+    }
+
+    return this.persistEnhancedPdf(userId, base.title, enhanced, dto.title, ats);
+  }
+
+  /** @deprecated Prefer preview + export. Kept for one-shot callers. */
   async enhanceAndExport(
     userId: string,
     resumeId: string,
     dto: EnhanceResumeDto,
   ) {
+    const draft = await this.buildEnhancedDraft(userId, resumeId, dto.context);
+    const base = await this.prisma.resume.findFirst({
+      where: { id: resumeId, userId },
+      select: { title: true },
+    });
+    const ats = validateAtsResume(draft);
+    const exported = await this.persistEnhancedPdf(
+      userId,
+      base?.title || 'CV',
+      draft,
+      dto.title,
+      ats,
+    );
+    return { ...exported, ats };
+  }
+
+  private async buildEnhancedDraft(
+    userId: string,
+    resumeId: string,
+    contextRaw: string,
+  ): Promise<EnhancedResumePayload> {
     const resume = await this.prisma.resume.findFirst({
       where: { id: resumeId, userId },
     });
@@ -281,7 +356,7 @@ export class ResumeService {
       throw new NotFoundException('Resume not found');
     }
 
-    const context = dto.context?.trim();
+    const context = contextRaw?.trim();
     if (!context) {
       throw new BadRequestException('Context is required');
     }
@@ -349,8 +424,7 @@ export class ResumeService {
       profileHint,
     });
 
-    if (!enhanced.fullName && profile) {
-      // Prefer role as headline when name is missing from LLM output.
+    if (profile) {
       enhanced.headline =
         enhanced.headline ||
         [profile.currentRole, profile.currentCompany]
@@ -370,10 +444,19 @@ export class ResumeService {
       ].filter((item): item is string => Boolean(item));
     }
 
+    return enhanced;
+  }
+
+  private async persistEnhancedPdf(
+    userId: string,
+    baseTitle: string,
+    enhanced: EnhancedResumePayload,
+    title: string | undefined,
+    ats: ReturnType<typeof validateAtsResume>,
+  ) {
     const pdfBuffer = await generateResumePdf(enhanced);
     const safeTitle = (
-      dto.title?.trim() ||
-      `${resume.title || 'CV'} (updated)`
+      title?.trim() || `${baseTitle || 'CV'} (ATS updated)`
     ).slice(0, 180);
     const fileKey = `uploads/${userId}/resumes/${randomUUID()}-enhanced.pdf`;
     const uploaded = await this.r2.putObject(
@@ -447,11 +530,8 @@ export class ResumeService {
         experience: created.parsedExperience,
         education: created.parsedEducation,
       },
-      enhanced: {
-        fullName: enhanced.fullName ?? null,
-        headline: enhanced.headline ?? null,
-        summary: enhanced.summary ?? null,
-      },
+      draft: enhanced,
+      ats,
     };
   }
 }
