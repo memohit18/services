@@ -1,5 +1,17 @@
+function envString(value: string | undefined, fallback: string) {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : fallback;
+}
+
+function envInt(value: string | undefined, fallback: number) {
+  const trimmed = value?.trim();
+  if (!trimmed) return fallback;
+  const parsed = Number.parseInt(trimmed, 10);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
 export default () => ({
-  port: parseInt(process.env.PORT ?? '3303', 10),
+  port: envInt(process.env.PORT, 3303),
   database: {
     url: process.env.DATABASE_URL,
   },
@@ -58,24 +70,29 @@ export default () => ({
     },
   },
   jobAgent: {
-    pgbossSchema: process.env.JOB_AGENT_PGBOSS_SCHEMA ?? 'pgboss',
-    workerConcurrency: parseInt(
-      process.env.JOB_AGENT_WORKER_CONCURRENCY ?? '2',
-      10,
+    // Empty .env values must not become "" / NaN — that disables workers.
+    pgbossSchema: envString(process.env.JOB_AGENT_PGBOSS_SCHEMA, 'pgboss'),
+    workerConcurrency: Math.max(
+      1,
+      envInt(process.env.JOB_AGENT_WORKER_CONCURRENCY, 2),
     ),
-    safeFetchTimeoutMs: parseInt(
-      process.env.JOB_AGENT_SAFE_FETCH_TIMEOUT_MS ?? '15000',
-      10,
+    safeFetchTimeoutMs: envInt(
+      process.env.JOB_AGENT_SAFE_FETCH_TIMEOUT_MS,
+      15000,
     ),
-    maintainCron: process.env.JOB_AGENT_MAINTAIN_CRON ?? '*/15 * * * *',
-    intelCacheTtlHours: parseInt(
-      process.env.JOB_AGENT_INTEL_CACHE_TTL_HOURS ?? '24',
-      10,
+    maintainCron: envString(
+      process.env.JOB_AGENT_MAINTAIN_CRON,
+      '*/15 * * * *',
     ),
-    providerDailyLimit: parseInt(
-      process.env.JOB_AGENT_PROVIDER_DAILY_LIMIT ?? '50',
-      10,
+    intelCacheTtlHours: envInt(
+      process.env.JOB_AGENT_INTEL_CACHE_TTL_HOURS,
+      24,
     ),
+    providerDailyLimit: envInt(process.env.JOB_AGENT_PROVIDER_DAILY_LIMIT, 50),
+  },
+  apollo: {
+    // Mapped from APOLLO_API_KEY for company-intel people coverage.
+    apiKey: envString(process.env.APOLLO_API_KEY, ''),
   },
   resend: {
     apiKey: process.env.RESEND_API_KEY,

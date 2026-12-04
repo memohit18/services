@@ -30,25 +30,32 @@ export class GreenhouseConnector implements JobSourceConnector {
   async sync(ctx: ConnectorSyncContext): Promise<ConnectorSyncResult> {
     const boardToken = String(ctx.configJson?.boardToken ?? '').trim();
     if (!boardToken) {
-      return { pagesFetched: 0, listings: [] };
+      throw new Error(
+        'Greenhouse boardToken is missing. Edit the source and set the board token (boards.greenhouse.io/<token>).',
+      );
     }
 
     const url = `https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(boardToken)}/jobs?content=true`;
     const payload = await this.safeFetch.getJson<GreenhousePayload>(url);
     const jobs = payload.jobs ?? [];
 
-    const listings: DiscoveredListing[] = jobs.map((job) => ({
-      externalId: String(job.id),
-      title: job.title || 'Untitled role',
-      companyName: String(ctx.configJson?.companyName ?? boardToken),
-      locationText: job.location?.name ?? null,
-      descriptionText: htmlToPlainText(job.content ?? ''),
-      applyUrl: job.absolute_url ?? null,
-      sourceUrl: job.absolute_url ?? null,
-      employmentType: 'full_time',
-      remoteClass: null,
-      payload: job as unknown as Record<string, unknown>,
-    }));
+    const companyName = String(
+      ctx.configJson?.companyName ?? boardToken,
+    ).trim();
+    const listings: DiscoveredListing[] = jobs
+      .map((job) => ({
+        externalId: String(job.id),
+        title: (job.title || '').trim() || 'Untitled role',
+        companyName,
+        locationText: job.location?.name ?? null,
+        descriptionText: htmlToPlainText(job.content ?? ''),
+        applyUrl: job.absolute_url ?? null,
+        sourceUrl: job.absolute_url ?? null,
+        employmentType: 'full_time' as const,
+        remoteClass: null,
+        payload: job as unknown as Record<string, unknown>,
+      }))
+      .filter((job) => Boolean(job.applyUrl || job.sourceUrl));
 
     return {
       pagesFetched: 1,

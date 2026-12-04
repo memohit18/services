@@ -27,7 +27,9 @@ export class LeverConnector implements JobSourceConnector {
   async sync(ctx: ConnectorSyncContext): Promise<ConnectorSyncResult> {
     const site = String(ctx.configJson?.site ?? '').trim();
     if (!site) {
-      return { pagesFetched: 0, listings: [] };
+      throw new Error(
+        'Lever site is missing. Edit the source and set the Lever site slug.',
+      );
     }
 
     const url = `https://api.lever.co/v0/postings/${encodeURIComponent(site)}?mode=json`;

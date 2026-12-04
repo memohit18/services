@@ -128,12 +128,14 @@ export class DiscoverHandler {
       const postingIds: string[] = [];
       for (const listing of syncResult.listings) {
         // Final double-check before Jobs feed / pipeline enqueue.
-        const gate = validateListingForFeed(listing);
+        const gate = validateListingForFeed(listing, {
+          sourceKey: connection.sourceDefinition.key,
+        });
         if (!gate.ok) {
           rejected += 1;
           rejectionReasons.push(gate.reason);
           this.logger.warn(
-            `Feed validation rejected listing title="${listing.title}" reason=${gate.reason}`,
+            `Feed validation rejected listing source=${connection.sourceDefinition.key} title="${listing.title}" reason=${gate.reason}`,
           );
           continue;
         }

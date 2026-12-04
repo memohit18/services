@@ -26,10 +26,13 @@ export class WorkerRegistryService implements OnModuleInit {
   ) {}
 
   async onModuleInit() {
-    const concurrency = Math.max(
-      1,
-      this.configService.get<number>('jobAgent.workerConcurrency') ?? 2,
+    const configured = Number(
+      this.configService.get<number>('jobAgent.workerConcurrency'),
     );
+    const concurrency =
+      Number.isFinite(configured) && configured >= 1
+        ? Math.floor(configured)
+        : 2;
 
     await this.maintainHandler.register(concurrency);
     await this.discoverHandler.register(concurrency);
@@ -38,8 +41,9 @@ export class WorkerRegistryService implements OnModuleInit {
     await this.prepareHandler.register(concurrency);
     await this.agentHandler.register(concurrency);
 
+    const cronRaw = this.configService.get<string>('jobAgent.maintainCron');
     const cron =
-      this.configService.get<string>('jobAgent.maintainCron') ?? '*/15 * * * *';
+      cronRaw && cronRaw.trim() ? cronRaw.trim() : '*/15 * * * *';
 
     await this.pgBoss.schedule(
       JOB_AGENT_QUEUES.maintain,

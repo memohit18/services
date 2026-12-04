@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ConnectorRegistry } from '../connectors/connector.registry';
 import { BACKGROUND_TASK_TYPES } from '../job-agent.constants';
 import { BackgroundTasksService } from '../tasks/tasks.service';
 import { CreateSourceConnectionDto } from './dto/create-source-connection.dto';
@@ -15,11 +16,19 @@ export class SourcesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly backgroundTasks: BackgroundTasksService,
+    private readonly connectors: ConnectorRegistry,
   ) {}
 
   listDefinitions() {
+    // Only connectors we actually implement (hide unused seed rows).
+    const integratedKeys = this.connectors
+      .listKeys()
+      .filter((key) => key !== 'manual');
     return this.prisma.jobSourceDefinition.findMany({
-      where: { isActive: true },
+      where: {
+        isActive: true,
+        key: { in: integratedKeys },
+      },
       orderBy: { name: 'asc' },
     });
   }

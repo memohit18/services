@@ -31,7 +31,9 @@ export class AshbyConnector implements JobSourceConnector {
   async sync(ctx: ConnectorSyncContext): Promise<ConnectorSyncResult> {
     const boardName = String(ctx.configJson?.boardName ?? '').trim();
     if (!boardName) {
-      return { pagesFetched: 0, listings: [] };
+      throw new Error(
+        'Ashby boardName is missing. Edit the source and set the Ashby board name.',
+      );
     }
 
     // Public Ashby job board JSON endpoint pattern.

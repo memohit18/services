@@ -8,6 +8,7 @@ import type { Prisma } from '@prisma/client';
 import { BACKGROUND_TASK_TYPES } from '../job-agent/job-agent.constants';
 import { BackgroundTasksService } from '../job-agent/tasks/tasks.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { ApolloAccessError, ApolloClient } from './apollo.client';
 import {
   classifyDepartment,
   extractEmails,
@@ -29,6 +30,7 @@ export class CompanyIntelService {
     private readonly config: ConfigService,
     private readonly providerUsage: ProviderUsageService,
     private readonly backgroundTasks: BackgroundTasksService,
+    private readonly apollo: ApolloClient,
   ) {}
 
   async getCompany(companyId: string) {
@@ -206,7 +208,12 @@ export class CompanyIntelService {
         descriptionText: posting?.descriptionText,
       });
 
-      const providerResult = await this.tryPaidProvider(company.id, department);
+      const providerResult = await this.tryPaidProvider({
+        companyId: company.id,
+        companyName: company.name,
+        domain: company.domain,
+        department,
+      });
 
       const checkedAt = new Date();
       const expiresAt = new Date(
@@ -280,9 +287,13 @@ export class CompanyIntelService {
     }
   }
 
-  private async tryPaidProvider(companyId: string, department: string) {
-    const apolloKey = this.config.get<string>('APOLLO_API_KEY');
-    if (!apolloKey) {
+  private async tryPaidProvider(input: {
+    companyId: string;
+    companyName: string;
+    domain?: string | null;
+    department: string;
+  }) {
+    if (!this.apollo.isConfigured()) {
       return {
         source: 'heuristic_jd',
         potentialEmployeeCount: 0,
@@ -292,23 +303,122 @@ export class CompanyIntelService {
       };
     }
 
-    const consume = await this.providerUsage.tryConsume('apollo');
-    if (!consume.allowed) {
+    const usage = await this.providerUsage.getUsage('apollo');
+    if (usage.exhausted) {
       this.logger.warn('Apollo daily limit reached; using heuristic fallback');
       return {
         source: 'heuristic_jd_limit',
         potentialEmployeeCount: 0,
         confidence: 0.2,
-        notes: `Provider daily limit reached (${consume.usage.limit}/day). Coverage unavailable for potential employees in ${department}.`,
+        notes: `Provider daily limit reached (${usage.limit}/day). Coverage unavailable for potential employees in ${input.department}.`,
       };
     }
 
-    return {
-      source: 'apollo_reserved',
-      potentialEmployeeCount: 0,
-      confidence: 0.1,
-      notes: `Provider key present and budget consumed for company ${companyId}, but live Apollo fetch is not enabled yet. Counts remain coverage-unavailable.`,
-    };
+    try {
+      const health = await this.apollo.healthCheck();
+      if (!health.healthy || !health.isLoggedIn) {
+        return {
+          source: 'apollo_auth',
+          potentialEmployeeCount: 0,
+          confidence: 0.1,
+          notes:
+            'Apollo API key is set but auth/health did not confirm a logged-in session.',
+        };
+      }
+
+      let domain = input.domain?.trim() || null;
+      let orgEmployees: number | null = null;
+      let orgError: string | null = null;
+
+      try {
+        const org = await this.apollo.enrichOrganization({
+          name: input.companyName,
+          domain,
+        });
+        if (org?.primary_domain && !domain) {
+          domain = org.primary_domain;
+        }
+        if (org && (domain || org.name?.trim())) {
+          await this.prisma.company.update({
+            where: { id: input.companyId },
+            data: {
+              ...(domain ? { domain } : {}),
+              ...(org.name?.trim() ? { name: org.name.trim() } : {}),
+            },
+          });
+        }
+        if (typeof org?.estimated_num_employees === 'number') {
+          orgEmployees = org.estimated_num_employees;
+        }
+      } catch (error) {
+        if (error instanceof ApolloAccessError) {
+          orgError = error.message;
+          // Continue to people search; some keys allow search but not org enrich.
+        } else {
+          throw error;
+        }
+      }
+
+      const people = await this.apollo.searchPeopleCoverage({
+        companyName: input.companyName,
+        domain,
+        department: input.department,
+      });
+
+      // Only burn daily budget after a successful paid-path response.
+      await this.providerUsage.tryConsume('apollo');
+
+      const potentialEmployeeCount = Math.max(
+        people.totalEntries,
+        people.totalEntries === 0 && orgEmployees != null
+          ? Math.min(orgEmployees, 25)
+          : 0,
+      );
+
+      return {
+        source: 'apollo',
+        potentialEmployeeCount,
+        confidence: people.totalEntries > 0 ? 0.7 : orgEmployees ? 0.45 : 0.3,
+        notes:
+          people.totalEntries > 0
+            ? `Apollo people search found ~${people.totalEntries} ${input.department} profiles (not verified referrals). Sample titles: ${
+                people.peopleSample
+                  .map((person) => person.title)
+                  .filter(Boolean)
+                  .slice(0, 3)
+                  .join(', ') || 'n/a'
+              }.`
+            : orgEmployees != null
+              ? `Apollo org enrich estimated ~${orgEmployees} employees; no department-filtered people hits yet.`
+              : `Apollo queried for ${input.companyName}; no people coverage returned for ${input.department}.${
+                  orgError ? ` Org enrich note: ${orgError}` : ''
+                }`,
+      };
+    } catch (error) {
+      if (error instanceof ApolloAccessError) {
+        this.logger.warn(`Apollo access blocked: ${error.code} ${error.message}`);
+        return {
+          source: `apollo_${error.code}`,
+          potentialEmployeeCount: 0,
+          confidence: 0.1,
+          notes:
+            error.code === 'plan'
+              ? 'Apollo key works, but this Free plan cannot access people/org search APIs. Upgrade Apollo or use a paid/master key with those endpoint scopes.'
+              : error.code === 'scope'
+                ? 'Apollo key is missing required endpoint scopes (organizations/enrich and/or mixed_people/api_search). Create a key that includes those endpoints.'
+                : error.message,
+        };
+      }
+      const message =
+        error instanceof Error ? error.message : 'Apollo request failed';
+      this.logger.warn(`Apollo fetch failed: ${message}`);
+      return {
+        source: 'apollo_error',
+        potentialEmployeeCount: 0,
+        confidence: 0.15,
+        notes: `Apollo call failed: ${message}`,
+      };
+    }
   }
 
   private async extractContactsFromJobs(
