@@ -28,6 +28,7 @@ import { PipelineService } from '../pipelines/pipeline.service';
 import type { ExploreFeedbackDto } from './dto/explore-feedback.dto';
 import type { ExploreChannel } from './dto/record-explore.dto';
 import { ImportJobDto } from './dto/import-job.dto';
+import { jobFeedFeedbackWhere } from './job-feed-filter.util';
 
 const MANUAL_SOURCE_KEY = 'manual';
 
@@ -53,9 +54,7 @@ export class JobsService {
       userId,
       // Keep applied visible so back/forth navigation still shows status.
       // Dismissed (skipped with feedback) stays out of the feed.
-      // Prisma `NOT: { feedbackStatus: 'dismissed' }` drops NULL feedback rows
-      // (SQL three-valued logic); treat null as “not dismissed”.
-      OR: [{ feedbackStatus: null }, { feedbackStatus: { not: 'dismissed' } }],
+      ...jobFeedFeedbackWhere(),
       jobPosting: query.status
         ? { status: query.status }
         : {

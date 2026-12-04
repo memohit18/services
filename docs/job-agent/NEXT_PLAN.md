@@ -13,7 +13,8 @@ Last validated: **2026-12-02** — Phase 12 Gmail send-as-you live (test From `m
 
 - [x] Career profile + preferences + resumes  
 - [x] pg-boss worker (`ja.discover`, `ja.pipeline`, `ja.intel`, `ja.prepare`, `ja.agent`, `ja.maintain`) + tasks UI  
-- [x] Discovery sources + ATS connectors (Greenhouse / Lever / Ashby / Adzuna / manual)  
+- [x] Discovery sources + ATS connectors (Greenhouse / Lever / Ashby / gmail_alerts / manual)  
+  - Note: Adzuna is **not** in `ConnectorRegistry` — do not treat as implemented
 - [x] Normalize, fingerprint, eligibility, validation runs  
 - [x] AI matching feed  
 - [x] Company intel (`ja.intel`, cache TTL, provider daily limit)  

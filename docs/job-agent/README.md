@@ -6,6 +6,9 @@ For the next implementation slice, read [`NEXT_PLAN.md`](./NEXT_PLAN.md).
 **Live API:** `https://service.algoarena.co.in`  
 **FE (dev):** `http://localhost:3000` → proxies Job Agent to live by default
 
+**Phase 0 stabilize deploy:** [`PHASE_0_DEPLOY.md`](./PHASE_0_DEPLOY.md)  
+**Architecture audit / roadmap:** [`../VEYRON_ARCHITECTURE_AUDIT.md`](../VEYRON_ARCHITECTURE_AUDIT.md), [`../VEYRON_IMPLEMENTATION_ROADMAP.md`](../VEYRON_IMPLEMENTATION_ROADMAP.md)
+
 ---
 
 ## Done
