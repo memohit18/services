@@ -53,7 +53,9 @@ export class JobsService {
       userId,
       // Keep applied visible so back/forth navigation still shows status.
       // Dismissed (skipped with feedback) stays out of the feed.
-      NOT: { feedbackStatus: 'dismissed' },
+      // Prisma `NOT: { feedbackStatus: 'dismissed' }` drops NULL feedback rows
+      // (SQL three-valued logic); treat null as “not dismissed”.
+      OR: [{ feedbackStatus: null }, { feedbackStatus: { not: 'dismissed' } }],
       jobPosting: query.status
         ? { status: query.status }
         : {
