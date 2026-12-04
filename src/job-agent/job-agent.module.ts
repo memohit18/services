@@ -1,5 +1,4 @@
-import { Module, forwardRef } from '@nestjs/common';
-import { CompanyIntelModule } from '../company-intel/company-intel.module';
+import { Module } from '@nestjs/common';
 import { OutreachModule } from '../outreach/outreach.module';
 import { ApplicationsController } from './applications/applications.controller';
 import { ApplicationsService } from './applications/applications.service';
@@ -23,7 +22,7 @@ import { BackgroundTasksController } from './tasks/tasks.controller';
 import { BackgroundTasksService } from './tasks/tasks.service';
 
 @Module({
-  imports: [OutreachModule, forwardRef(() => CompanyIntelModule)],
+  imports: [OutreachModule],
   controllers: [
     BackgroundTasksController,
     SourcesController,

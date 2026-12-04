@@ -1,12 +1,9 @@
 import {
   ConflictException,
-  Inject,
   Injectable,
   NotFoundException,
-  forwardRef,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { CompanyIntelService } from '../../company-intel/company-intel.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ConnectorRegistry } from '../connectors/connector.registry';
 import { BACKGROUND_TASK_TYPES } from '../job-agent.constants';
@@ -20,8 +17,6 @@ export class SourcesService {
     private readonly prisma: PrismaService,
     private readonly backgroundTasks: BackgroundTasksService,
     private readonly connectors: ConnectorRegistry,
-    @Inject(forwardRef(() => CompanyIntelService))
-    private readonly companyIntel: CompanyIntelService,
   ) {}
 
   listDefinitions() {
@@ -40,7 +35,11 @@ export class SourcesService {
 
   async listConnections(userId: string) {
     const connections = await this.prisma.userJobSourceConnection.findMany({
-      where: { userId },
+      where: {
+        userId,
+        // Apollo is people-intel only — never a job discovery source.
+        sourceDefinition: { key: { notIn: ['manual', 'apollo'] } },
+      },
       include: {
         sourceDefinition: true,
         syncRuns: {
@@ -149,12 +148,12 @@ export class SourcesService {
     if (!connection.enabled) {
       throw new ConflictException('Source connection is disabled');
     }
-
-    // Apollo is people-intel only — never enqueue ja.discover.
-    if (connection.sourceDefinition.key === 'apollo') {
-      return this.companyIntel.refreshApolloConnectionHealth(
-        userId,
-        connection.id,
+    if (
+      connection.sourceDefinition.key === 'apollo' ||
+      connection.sourceDefinition.key === 'manual'
+    ) {
+      throw new ConflictException(
+        'This connection does not support job discovery sync',
       );
     }
 

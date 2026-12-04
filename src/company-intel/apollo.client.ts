@@ -50,8 +50,6 @@ export const APOLLO_DEPARTMENT_TITLES: Record<string, string[]> = {
 export class ApolloClient {
   private readonly logger = new Logger(ApolloClient.name);
   private readonly baseUrl = 'https://api.apollo.io/api/v1';
-  /** Runtime override from Discovery Manual import (process lifetime). */
-  private runtimeApiKey = '';
 
   constructor(private readonly config: ConfigService) {}
 
@@ -59,13 +57,8 @@ export class ApolloClient {
     return Boolean(this.getApiKey());
   }
 
-  /** Prefer dialog/runtime key, then config / env. Always sent as x-api-key. */
-  setRuntimeApiKey(apiKey: string) {
-    this.runtimeApiKey = apiKey.trim();
-  }
-
+  /** Always sent as x-api-key header (never query api_key). */
   private getApiKey() {
-    if (this.runtimeApiKey) return this.runtimeApiKey;
     const nested = this.config.get<string>('apollo.apiKey')?.trim();
     if (nested) return nested;
     return process.env.APOLLO_API_KEY?.trim() || '';

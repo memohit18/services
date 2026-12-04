@@ -1,34 +1,21 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
-  ApiProperty,
   ApiTags,
 } from '@nestjs/swagger';
-import { IsIn, IsOptional, IsString, MinLength } from 'class-validator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { CurrentUserPayload } from '../common/decorators/current-user.decorator';
 import { successResponse } from '../common/utils/api-response';
 import { CompanyIntelService } from './company-intel.service';
 import { ProviderUsageService } from './provider-usage.service';
-
-class ConfigureApolloDto {
-  @ApiProperty({ description: 'Apollo API key (sent as x-api-key header)' })
-  @IsString()
-  @MinLength(8)
-  apiKey!: string;
-
-  /** Apollo rejects query api_key; header is the only supported mode. */
-  @ApiProperty({
-    required: false,
-    enum: ['header'],
-    default: 'header',
-    description: 'Auth placement — Apollo only supports header (x-api-key)',
-  })
-  @IsOptional()
-  @IsIn(['header'])
-  keyPlacement?: 'header';
-}
 
 @ApiTags('Company Intelligence')
 @ApiBearerAuth()
@@ -45,27 +32,6 @@ export class CompanyIntelController {
     return this.providerUsage
       .getUsage('apollo')
       .then((data) => successResponse(data));
-  }
-
-  @Post('apollo-config')
-  @ApiOperation({
-    summary:
-      'Set Apollo API key for this process (x-api-key header), upsert Discovery connection. Prefer APOLLO_API_KEY in env for persistence.',
-  })
-  async configureApollo(
-    @CurrentUser() user: CurrentUserPayload,
-    @Body() dto: ConfigureApolloDto,
-  ) {
-    const data = await this.companyIntelService.configureApolloKey(
-      user.userId,
-      dto.apiKey,
-    );
-    return successResponse(
-      data,
-      data.isLoggedIn
-        ? 'Apollo key accepted'
-        : 'Apollo key saved — health did not confirm login (connection still listed)',
-    );
   }
 
   @Get('by-job/:jobPostingId')
