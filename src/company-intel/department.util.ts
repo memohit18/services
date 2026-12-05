@@ -42,3 +42,35 @@ export function inferContactTitle(email: string, text: string) {
   if (/career/i.test(local)) return 'Careers';
   return null;
 }
+
+/** Phase 4: peer employee referral vs HR/recruiter contact. Never invents emails. */
+export type ContactKind = 'peer_employee' | 'hr_recruiter' | 'unknown';
+
+export function inferContactKind(input: {
+  email?: string | null;
+  title?: string | null;
+  department?: string | null;
+  text?: string | null;
+}): ContactKind {
+  const haystack = `${input.email ?? ''} ${input.title ?? ''} ${input.department ?? ''} ${input.text ?? ''}`;
+  if (
+    /recruit|talent|hiring|hr\b|people ops|human resources|careers@/i.test(
+      haystack,
+    )
+  ) {
+    return 'hr_recruiter';
+  }
+  if (
+    input.department &&
+    !['talent', 'unknown'].includes(input.department) &&
+    /\b(engineer|developer|manager|designer|scientist|sre|devops)\b/i.test(
+      haystack,
+    )
+  ) {
+    return 'peer_employee';
+  }
+  if (/\b(engineer|developer|manager|designer|scientist)\b/i.test(haystack)) {
+    return 'peer_employee';
+  }
+  return 'unknown';
+}

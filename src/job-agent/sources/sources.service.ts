@@ -6,6 +6,11 @@ import {
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ConnectorRegistry } from '../connectors/connector.registry';
+import {
+  discoverablePlatformKeys,
+  getPlatformCapabilities,
+  platformSupportsJobSync,
+} from '../connectors/platform-capabilities';
 import { BACKGROUND_TASK_TYPES } from '../job-agent.constants';
 import { BackgroundTasksService } from '../tasks/tasks.service';
 import { CreateSourceConnectionDto } from './dto/create-source-connection.dto';
@@ -19,17 +24,30 @@ export class SourcesService {
     private readonly connectors: ConnectorRegistry,
   ) {}
 
-  listDefinitions() {
-    // Only connectors we actually implement (hide unused seed rows).
-    const integratedKeys = this.connectors
-      .listKeys()
-      .filter((key) => key !== 'manual');
-    return this.prisma.jobSourceDefinition.findMany({
+  async listDefinitions() {
+    const discoverable = discoverablePlatformKeys();
+    const rows = await this.prisma.jobSourceDefinition.findMany({
       where: {
         isActive: true,
-        key: { in: integratedKeys },
+        key: { in: discoverable },
       },
       orderBy: { name: 'asc' },
+    });
+
+    return rows.map((row) => {
+      const capabilities = getPlatformCapabilities(row.key);
+      const hasConnector = Boolean(this.connectors.get(row.key));
+      return {
+        ...row,
+        capabilities: [...capabilities],
+        supportsSync: platformSupportsJobSync(row.key) && hasConnector,
+        ingestChannels: {
+          publicApi: capabilities.includes('public_api') && hasConnector,
+          emailAlerts: capabilities.includes('email_alerts'),
+          extension: capabilities.includes('extension_ingest'),
+          supervisedBrowser: capabilities.includes('supervised_browser'),
+        },
+      };
     });
   }
 
@@ -50,11 +68,18 @@ export class SourcesService {
       orderBy: { updatedAt: 'desc' },
     });
 
-    return connections.map((connection) => ({
-      ...connection,
-      latestSyncRun: connection.syncRuns[0] ?? null,
-      syncRuns: undefined,
-    }));
+    return connections.map((connection) => {
+      const key = connection.sourceDefinition.key;
+      const capabilities = getPlatformCapabilities(key);
+      const hasConnector = Boolean(this.connectors.get(key));
+      return {
+        ...connection,
+        latestSyncRun: connection.syncRuns[0] ?? null,
+        syncRuns: undefined,
+        capabilities: [...capabilities],
+        supportsSync: platformSupportsJobSync(key) && hasConnector,
+      };
+    });
   }
 
   async createConnection(userId: string, dto: CreateSourceConnectionDto) {
@@ -148,12 +173,15 @@ export class SourcesService {
     if (!connection.enabled) {
       throw new ConflictException('Source connection is disabled');
     }
+    const sourceKey = connection.sourceDefinition.key;
     if (
-      connection.sourceDefinition.key === 'apollo' ||
-      connection.sourceDefinition.key === 'manual'
+      sourceKey === 'apollo' ||
+      sourceKey === 'manual' ||
+      !platformSupportsJobSync(sourceKey) ||
+      !this.connectors.get(sourceKey)
     ) {
       throw new ConflictException(
-        'This connection does not support job discovery sync',
+        'This connection does not support job discovery sync. Use Chrome extension import or Manual import instead.',
       );
     }
 

@@ -27,8 +27,10 @@ import { buildJobFingerprint } from '../pipelines/fingerprint.util';
 import { PipelineService } from '../pipelines/pipeline.service';
 import type { ExploreFeedbackDto } from './dto/explore-feedback.dto';
 import type { ExploreChannel } from './dto/record-explore.dto';
+import { ExtensionIngestDto } from './dto/extension-ingest.dto';
 import { ImportJobDto } from './dto/import-job.dto';
 import { jobFeedFeedbackWhere } from './job-feed-filter.util';
+import { platformSupports } from '../connectors/platform-capabilities';
 
 const MANUAL_SOURCE_KEY = 'manual';
 
@@ -145,11 +147,29 @@ export class JobsService {
   }
 
   async importManual(userId: string, dto: ImportJobDto) {
+    return this.importListing(userId, MANUAL_SOURCE_KEY, dto);
+  }
+
+  /** Chrome extension supervised ingest (Phase 2). */
+  async importFromExtension(userId: string, dto: ExtensionIngestDto) {
+    if (!platformSupports(dto.platformKey, 'extension_ingest')) {
+      throw new BadRequestException(
+        `Platform ${dto.platformKey} does not support extension ingest`,
+      );
+    }
+    return this.importListing(userId, dto.platformKey, dto);
+  }
+
+  private async importListing(
+    userId: string,
+    sourceKey: string,
+    dto: ImportJobDto | ExtensionIngestDto,
+  ) {
     const definition = await this.prisma.jobSourceDefinition.findUnique({
-      where: { key: MANUAL_SOURCE_KEY },
+      where: { key: sourceKey },
     });
-    if (!definition) {
-      throw new NotFoundException('Manual source definition missing');
+    if (!definition || !definition.isActive) {
+      throw new NotFoundException(`Source definition missing: ${sourceKey}`);
     }
 
     const connection = await this.prisma.userJobSourceConnection.upsert({

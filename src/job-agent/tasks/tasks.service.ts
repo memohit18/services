@@ -115,6 +115,8 @@ export class BackgroundTasksService {
     payload?: Record<string, unknown>;
     idempotencyKey?: string;
     priority?: number;
+    /** Delay job until this time (pg-boss startAfter). */
+    startAfter?: Date;
   }) {
     const queueName = QUEUE_BY_TASK_TYPE[input.type];
     if (!queueName) {
@@ -139,6 +141,7 @@ export class BackgroundTasksService {
         priority: input.priority ?? 0,
         payload: (input.payload ?? {}) as Prisma.InputJsonValue,
         idempotencyKey: input.idempotencyKey,
+        scheduledFor: input.startAfter ?? null,
       },
     });
 
@@ -156,6 +159,7 @@ export class BackgroundTasksService {
         retryDelay: 30,
         retryBackoff: true,
         singletonKey: input.idempotencyKey,
+        ...(input.startAfter ? { startAfter: input.startAfter } : {}),
       });
 
       return this.prisma.backgroundTask.update({

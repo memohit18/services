@@ -12,6 +12,7 @@ import { ApolloAccessError, ApolloClient } from './apollo.client';
 import {
   classifyDepartment,
   extractEmails,
+  inferContactKind,
   inferContactTitle,
 } from './department.util';
 import { ProviderUsageService } from './provider-usage.service';
@@ -440,6 +441,12 @@ export class CompanyIntelService {
       const emails = extractEmails(posting.descriptionText);
       for (const email of emails) {
         const title = inferContactTitle(email, posting.descriptionText ?? '');
+        const contactKind = inferContactKind({
+          email,
+          title,
+          department: 'talent',
+          text: posting.descriptionText,
+        });
         const contact = await this.prisma.companyRecruitmentContact.upsert({
           where: {
             companyId_email: { companyId, email },
@@ -449,6 +456,7 @@ export class CompanyIntelService {
             email,
             title,
             department: 'talent',
+            contactKind,
             verificationStatus: 'publicly_listed',
             source: 'job_description',
             sourceUrl: posting.sourceUrl ?? posting.applyUrl,
@@ -457,6 +465,7 @@ export class CompanyIntelService {
           },
           update: {
             title: title ?? undefined,
+            contactKind,
             verificationStatus: 'publicly_listed',
             sourceUrl: posting.sourceUrl ?? posting.applyUrl,
             jobPostingId: posting.id,

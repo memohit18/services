@@ -17,6 +17,7 @@ import { AgentsModule } from './agents/agents.module';
 import { CareerModule } from './career/career.module';
 import { CompanyIntelModule } from './company-intel/company-intel.module';
 import { DesignModule } from './design/design.module';
+import { BrowserAgentModule } from './browser-agent/browser-agent.module';
 import { JobAgentModule } from './job-agent/job-agent.module';
 import { OutreachModule } from './outreach/outreach.module';
 import { PermissionsModule } from './permissions/permissions.module';
@@ -47,6 +48,7 @@ import configuration from './config/configuration';
     JobAgentModule,
     CompanyIntelModule,
     OutreachModule,
+    BrowserAgentModule,
     AgentsModule,
     DesignModule,
     PermissionsModule,

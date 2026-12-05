@@ -6,6 +6,7 @@ import { JOB_AGENT_QUEUES } from '../../queue/queue.constants';
 import { BACKGROUND_TASK_TYPES } from '../job-agent.constants';
 import { AgentHandler } from './handlers/agent.handler';
 import { DiscoverHandler } from './handlers/discover.handler';
+import { FollowupHandler } from './handlers/followup.handler';
 import { MaintainHandler } from './handlers/maintain.handler';
 import { PipelineHandler } from './handlers/pipeline.handler';
 import { PrepareHandler } from './handlers/prepare.handler';
@@ -23,6 +24,7 @@ export class WorkerRegistryService implements OnModuleInit {
     private readonly intelHandler: IntelHandler,
     private readonly prepareHandler: PrepareHandler,
     private readonly agentHandler: AgentHandler,
+    private readonly followupHandler: FollowupHandler,
   ) {}
 
   async onModuleInit() {
@@ -40,6 +42,7 @@ export class WorkerRegistryService implements OnModuleInit {
     await this.intelHandler.register(concurrency);
     await this.prepareHandler.register(concurrency);
     await this.agentHandler.register(concurrency);
+    await this.followupHandler.register(concurrency);
 
     const cronRaw = this.configService.get<string>('jobAgent.maintainCron');
     const cron =

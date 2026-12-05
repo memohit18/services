@@ -5,6 +5,7 @@ export const JOB_AGENT_QUEUES = {
   prepare: 'ja.prepare',
   agent: 'ja.agent',
   maintain: 'ja.maintain',
+  followup: 'ja.followup',
 } as const;
 
 export type JobAgentQueueName =

@@ -7,6 +7,7 @@ export const BACKGROUND_TASK_TYPES = {
   intel: 'ja.intel',
   prepare: 'ja.prepare',
   agent: 'ja.agent',
+  followup: 'ja.followup',
 } as const;
 
 export type BackgroundTaskType =
@@ -38,4 +39,5 @@ export const QUEUE_BY_TASK_TYPE = {
   [BACKGROUND_TASK_TYPES.intel]: JOB_AGENT_QUEUES.intel,
   [BACKGROUND_TASK_TYPES.prepare]: JOB_AGENT_QUEUES.prepare,
   [BACKGROUND_TASK_TYPES.agent]: JOB_AGENT_QUEUES.agent,
+  [BACKGROUND_TASK_TYPES.followup]: JOB_AGENT_QUEUES.followup,
 } as const;

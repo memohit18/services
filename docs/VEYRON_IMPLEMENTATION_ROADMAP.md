@@ -2,7 +2,7 @@
 
 **Product:** Veyron  
 **Based on:** [`VEYRON_ARCHITECTURE_AUDIT.md`](./VEYRON_ARCHITECTURE_AUDIT.md) (2026-12-04)  
-**Status:** Phase 0 in progress / ready to deploy — **later phases require explicit approval**
+**Status:** Phases 0–7 implemented in repo (2026-12-04). Deploy migrations + API/worker to live; enable `BROWSER_AGENT_URL` only after ToS review for Phase 7.
 
 Principles:
 

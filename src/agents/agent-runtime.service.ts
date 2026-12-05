@@ -8,6 +8,10 @@ import {
 } from '@langchain/langgraph';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  hydrateMemorySaverState,
+  serializeMemorySaverState,
+} from './checkpoint-codec';
 import { AgentToolsService } from './agent-tools.service';
 import {
   EXECUTION_STATUS,
@@ -96,6 +100,9 @@ export class AgentRuntimeService {
       },
     });
 
+    // Phase 6: hydrate durable LangGraph checkpoint before invoke.
+    hydrateMemorySaverState(execution.checkpointJson, this.checkpointer);
+
     const initialShared =
       (execution.resultJson as Record<string, unknown> | null)?.shared &&
       typeof (execution.resultJson as Record<string, unknown>).shared ===
@@ -105,29 +112,46 @@ export class AgentRuntimeService {
         : {};
 
     const graph = this.getGraph();
-    const result = await graph.invoke(
-      {
-        executionId,
-        userId: execution.userId,
-        instruction: execution.instruction,
-        shared: initialShared,
-        currentStepKey: null,
-        currentAgentKey: null,
-        status: 'running',
-        lastError: null,
-        log: [`runtime.start:${executionId}`],
-      },
-      {
-        configurable: { thread_id: executionId },
-        recursionLimit: 40,
-      },
-    );
+    try {
+      const result = await graph.invoke(
+        {
+          executionId,
+          userId: execution.userId,
+          instruction: execution.instruction,
+          shared: initialShared,
+          currentStepKey: null,
+          currentAgentKey: null,
+          status: 'running',
+          lastError: null,
+          log: [`runtime.start:${executionId}`],
+        },
+        {
+          configurable: { thread_id: executionId },
+          recursionLimit: 40,
+        },
+      );
 
-    return {
-      status: result.status,
-      log: result.log,
-      error: result.lastError,
-    };
+      await this.persistCheckpoint(executionId);
+
+      return {
+        status: result.status,
+        log: result.log,
+        error: result.lastError,
+      };
+    } catch (error) {
+      await this.persistCheckpoint(executionId);
+      throw error;
+    }
+  }
+
+  private async persistCheckpoint(executionId: string) {
+    const snapshot = serializeMemorySaverState(this.checkpointer);
+    await this.prisma.agentExecution.update({
+      where: { id: executionId },
+      data: {
+        checkpointJson: snapshot as Prisma.InputJsonValue,
+      },
+    });
   }
 
   private getGraph() {

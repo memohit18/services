@@ -221,7 +221,7 @@ export class ApplicationsService {
    * Never auto-submits.
    */
   async runPrepare(applicationId: string) {
-    const application = await this.prisma.jobApplication.findUnique({
+    let application = await this.prisma.jobApplication.findUnique({
       where: { id: applicationId },
       include: {
         jobPosting: true,
@@ -230,6 +230,21 @@ export class ApplicationsService {
     });
     if (!application) {
       throw new NotFoundException('Application not found');
+    }
+
+    // Phase 5: prefer default resume when none attached yet.
+    if (!application.resumeId) {
+      const defaultResume = await this.prisma.resume.findFirst({
+        where: { userId: application.userId, isDefault: true },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (defaultResume) {
+        application = await this.prisma.jobApplication.update({
+          where: { id: applicationId },
+          data: { resumeId: defaultResume.id },
+          include: { jobPosting: true, resume: true },
+        });
+      }
     }
 
     const [profile, preferences] = await Promise.all([
@@ -300,6 +315,15 @@ export class ApplicationsService {
         kind: 'cover_letter',
         title: `Cover letter #${nextRevision}`,
         contentText: prepared.coverLetter,
+      },
+    });
+
+    await this.prisma.applicationArtifact.create({
+      data: {
+        applicationId,
+        kind: 'resume_tailoring',
+        title: `Resume tailoring notes #${nextRevision}`,
+        contentText: prepared.resumeTailoringNotes,
       },
     });
 
@@ -485,8 +509,15 @@ export class ApplicationsService {
       'Best regards',
     ].join('\n');
 
+    const fallbackTailoring =
+      'Emphasize production backend/full-stack delivery, remote collaboration, and role-specific skills from the JD. Keep current employer unnamed.';
+
     if (!this.llm.isConfigured()) {
-      return { answers: fallbackAnswers, coverLetter: fallbackCover };
+      return {
+        answers: fallbackAnswers,
+        coverLetter: fallbackCover,
+        resumeTailoringNotes: fallbackTailoring,
+      };
     }
 
     this.discoveryPulse.beginAiWork('application_writer');
@@ -494,11 +525,13 @@ export class ApplicationsService {
       const raw = await this.llm.generateJson<{
         answers?: Record<string, string>;
         coverLetter?: string;
+        resumeTailoringNotes?: string;
       }>(
         [
           'Prepare job-application materials for a candidate.',
-          'Return ONLY JSON with keys: answers (object of short string answers) and coverLetter (string).',
+          'Return ONLY JSON with keys: answers (object of short string answers), coverLetter (string), resumeTailoringNotes (string).',
           'answers should include whyThisRole, relevantExperience, locationPreference, noticeAndAvailability.',
+          'resumeTailoringNotes: 3-6 concrete bullets for how to tailor the existing resume to this JD (no inventing employers).',
           'Do not invent employers. CRITICAL: never mention the candidate current employer name.',
           'Keep cover letter under 160 words. No placeholders.',
           `jobTitle=${input.jobTitle}`,
@@ -538,9 +571,17 @@ export class ApplicationsService {
           raw.coverLetter || fallbackCover,
           input.redactEmployerName,
         ),
+        resumeTailoringNotes: redactEmployer(
+          raw.resumeTailoringNotes || fallbackTailoring,
+          input.redactEmployerName,
+        ),
       };
     } catch {
-      return { answers: fallbackAnswers, coverLetter: fallbackCover };
+      return {
+        answers: fallbackAnswers,
+        coverLetter: fallbackCover,
+        resumeTailoringNotes: fallbackTailoring,
+      };
     } finally {
       this.discoveryPulse.endAiWork({
         provider: this.llm.getLastUsedProvider(),

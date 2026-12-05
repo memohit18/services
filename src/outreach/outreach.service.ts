@@ -1,13 +1,18 @@
 import {
   BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
+  forwardRef,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { LlmService } from '../common/ai/llm.service';
+import { BACKGROUND_TASK_TYPES } from '../job-agent/job-agent.constants';
+import { BackgroundTasksService } from '../job-agent/tasks/tasks.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateOutreachDraftDto } from './dto/create-outreach-draft.dto';
+import { ScheduleFollowUpDto } from './dto/schedule-followup.dto';
 import { ReviseOutreachDraftDto } from './dto/revise-outreach-draft.dto';
 import { GmailService } from './gmail.service';
 
@@ -20,12 +25,22 @@ const STATUS = {
   cancelled: 'cancelled',
 } as const;
 
+const FOLLOWUP_STATUS = {
+  pending: 'pending',
+  awaitingApproval: 'awaiting_approval',
+  sent: 'sent',
+  cancelled: 'cancelled',
+  completed: 'completed',
+} as const;
+
 @Injectable()
 export class OutreachService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly llm: LlmService,
     private readonly gmail: GmailService,
+    @Inject(forwardRef(() => BackgroundTasksService))
+    private readonly backgroundTasks: BackgroundTasksService,
   ) {}
 
   list(userId: string) {
@@ -623,6 +638,195 @@ export class OutreachService {
       return trimmed;
     }
     return `${trimmed}\n\n${signature}`;
+  }
+
+  /** Phase 4: schedule a follow-up reminder for a sent draft. */
+  async scheduleFollowUp(
+    userId: string,
+    draftId: string,
+    dto: ScheduleFollowUpDto,
+  ) {
+    const draft = await this.get(userId, draftId);
+    if (draft.status !== STATUS.sent && draft.status !== STATUS.approved) {
+      throw new BadRequestException(
+        'Follow-ups can only be scheduled after outreach is sent or approved',
+      );
+    }
+    const dueAt = new Date(dto.dueAt);
+    if (Number.isNaN(dueAt.getTime()) || dueAt.getTime() <= Date.now()) {
+      throw new BadRequestException('dueAt must be in the future');
+    }
+
+    const existing = await this.prisma.outreachFollowUp.findFirst({
+      where: {
+        userId,
+        draftId,
+        status: {
+          in: [
+            FOLLOWUP_STATUS.pending,
+            FOLLOWUP_STATUS.awaitingApproval,
+          ],
+        },
+      },
+    });
+    if (existing) {
+      throw new ConflictException(
+        'An open follow-up already exists for this draft',
+      );
+    }
+
+    const followUp = await this.prisma.outreachFollowUp.create({
+      data: {
+        userId,
+        draftId,
+        status: FOLLOWUP_STATUS.pending,
+        dueAt,
+        note: dto.note?.trim() || null,
+      },
+    });
+
+    const task = await this.backgroundTasks.enqueueTask({
+      userId,
+      type: BACKGROUND_TASK_TYPES.followup,
+      payload: { followUpId: followUp.id, draftId },
+      startAfter: dueAt,
+      idempotencyKey: `ja.followup:${followUp.id}`,
+    });
+
+    return this.prisma.outreachFollowUp.update({
+      where: { id: followUp.id },
+      data: { backgroundTaskId: task.id },
+    });
+  }
+
+  listFollowUps(userId: string) {
+    return this.prisma.outreachFollowUp.findMany({
+      where: { userId },
+      orderBy: { dueAt: 'asc' },
+      take: 50,
+      include: {
+        draft: {
+          select: {
+            id: true,
+            subject: true,
+            status: true,
+            companyId: true,
+            contactId: true,
+          },
+        },
+      },
+    });
+  }
+
+  async requestFollowUpApproval(userId: string, followUpId: string) {
+    const followUp = await this.requireFollowUp(userId, followUpId);
+    if (
+      followUp.status !== FOLLOWUP_STATUS.pending &&
+      followUp.status !== FOLLOWUP_STATUS.awaitingApproval
+    ) {
+      throw new BadRequestException(
+        `Cannot request approval in status ${followUp.status}`,
+      );
+    }
+    return this.prisma.outreachFollowUp.update({
+      where: { id: followUp.id },
+      data: { status: FOLLOWUP_STATUS.awaitingApproval },
+    });
+  }
+
+  async approveFollowUpSend(userId: string, followUpId: string) {
+    const followUp = await this.requireFollowUp(userId, followUpId);
+    if (followUp.status !== FOLLOWUP_STATUS.awaitingApproval) {
+      throw new BadRequestException(
+        'Follow-up must be awaiting approval before send',
+      );
+    }
+
+    const draft = await this.get(userId, followUp.draftId);
+    const toEmail = draft.contact?.email;
+    if (!toEmail) {
+      throw new BadRequestException('Draft contact email is missing');
+    }
+
+    const gmailStatus = await this.gmail.getStatus(userId);
+    if (!gmailStatus.connected) {
+      throw new BadRequestException('Connect Gmail before sending follow-ups');
+    }
+
+    const subject = `Re: ${draft.subject}`;
+    const body =
+      followUp.note?.trim() ||
+      `Hi,\n\nJust following up on my earlier note in case it was buried.\n\nHappy to share more detail whenever useful.\n`;
+
+    const sent = await this.gmail.sendEmail({
+      userId,
+      to: toEmail,
+      subject,
+      body,
+    });
+
+    const updated = await this.prisma.outreachFollowUp.update({
+      where: { id: followUp.id },
+      data: {
+        status: FOLLOWUP_STATUS.sent,
+        approvedAt: new Date(),
+        sentAt: new Date(),
+      },
+    });
+
+    await this.addEvent(
+      draft.id,
+      draft.status,
+      draft.status,
+      'Follow-up email sent after explicit approval',
+      { followUpId: followUp.id, gmailMessageId: sent.messageId },
+    );
+
+    return { ...updated, gmailMessageId: sent.messageId, emailFrom: sent.from };
+  }
+
+  async cancelFollowUp(userId: string, followUpId: string) {
+    const followUp = await this.requireFollowUp(userId, followUpId);
+    if (
+      followUp.status === FOLLOWUP_STATUS.sent ||
+      followUp.status === FOLLOWUP_STATUS.completed
+    ) {
+      throw new BadRequestException('Cannot cancel a completed follow-up');
+    }
+    return this.prisma.outreachFollowUp.update({
+      where: { id: followUp.id },
+      data: {
+        status: FOLLOWUP_STATUS.cancelled,
+        cancelledAt: new Date(),
+      },
+    });
+  }
+
+  /** Worker: due follow-up becomes awaiting_approval (never auto-sends). */
+  async markFollowUpDue(followUpId: string) {
+    const followUp = await this.prisma.outreachFollowUp.findUnique({
+      where: { id: followUpId },
+    });
+    if (!followUp) {
+      throw new NotFoundException('Follow-up not found');
+    }
+    if (followUp.status !== FOLLOWUP_STATUS.pending) {
+      return followUp;
+    }
+    return this.prisma.outreachFollowUp.update({
+      where: { id: followUp.id },
+      data: { status: FOLLOWUP_STATUS.awaitingApproval },
+    });
+  }
+
+  private async requireFollowUp(userId: string, id: string) {
+    const followUp = await this.prisma.outreachFollowUp.findFirst({
+      where: { id, userId },
+    });
+    if (!followUp) {
+      throw new NotFoundException('Follow-up not found');
+    }
+    return followUp;
   }
 
   private addEvent(

@@ -22,6 +22,7 @@ import {
   successResponse,
 } from '../../common/utils/api-response';
 import { ExploreFeedbackDto } from './dto/explore-feedback.dto';
+import { ExtensionIngestDto } from './dto/extension-ingest.dto';
 import { ImportJobDto } from './dto/import-job.dto';
 import { RecordExploreDto } from './dto/record-explore.dto';
 import { JobsService } from './jobs.service';
@@ -99,6 +100,28 @@ export class JobsController {
     return this.jobsService
       .importManual(user.userId, dto)
       .then((data) => successResponse(data, 'Job imported'));
+  }
+
+  @Post('ingest/extension')
+  @ApiOperation({
+    summary:
+      'Chrome extension supervised ingest — visible page fields only; runs normalize/dedupe/eligibility/match',
+  })
+  ingestExtension(
+    @CurrentUser() user: CurrentUserPayload,
+    @Body() dto: ExtensionIngestDto,
+  ) {
+    return this.jobsService
+      .importFromExtension(user.userId, dto)
+      .then((data) => {
+        const geo = data.jobPosting?.geoEligibility;
+        const ingestStatus =
+          geo === 'ineligible' ? 'rejected_geo' : 'imported';
+        return successResponse(
+          { ...data, ingestStatus },
+          'Job imported from extension',
+        );
+      });
   }
 
   @Get('pending-feedback')

@@ -1,4 +1,9 @@
+import type { GmailDiscoveryMessage } from '../../outreach/gmail.service';
 import type { DiscoveredListing } from './connector.types';
+import {
+  detectAlertBoard,
+  PHASE3_JOB_HOST_RE,
+} from './gmail-alerts.boards';
 import {
   isValidJobCard,
   parseJobCardsFromMessage,
@@ -19,12 +24,10 @@ import {
   isUsableCompanyName,
   isUsableJobTitle,
 } from './gmail-alerts.quality';
-import type { GmailDiscoveryMessage } from '../../outreach/gmail.service';
 
 const JOB_URL_RE = /https?:\/\/[^\s<>"'\)\]]+/gi;
 
-const JOBISH_HOST_RE =
-  /(linkedin\.com\/jobs|indeed\.com|glassdoor\.com|lever\.co|greenhouse\.io|ashbyhq\.com|otta\.com|wellfound\.com|angel\.co|jobtogether\.com|hirist\.tech|naukri\.com|dice\.com|builtin\.com|weworkremotely\.com|remoteok\.com|boards\.|careers\.|jobs\.|apply\.)/i;
+const JOBISH_HOST_RE = PHASE3_JOB_HOST_RE;
 
 const SKIP_URL_RE =
   /(unsubscribe|preferenc|privacy|terms|support|mailto:|cdn\.|static\.|pixel|tracking|facebook\.com|twitter\.com|instagram\.com|youtube\.com|linkedin\.com\/comm|accounts\.google|settings\/email)/i;
@@ -167,7 +170,12 @@ export function parseJobAlertMessages(
           extractedUrl: url,
           digest,
           invite: true,
-          board: fields.board,
+          board: fields.board ?? detectAlertBoard({ url, from: message.from, subject: message.subject }),
+          alertBoard: detectAlertBoard({
+            url,
+            from: message.from,
+            subject: message.subject,
+          }),
           remoteClass,
           parsedVia: 'url_fallback',
           validated: true,
@@ -258,11 +266,11 @@ function isJobInviteOrAlertMessage(message: GmailDiscoveryMessage): boolean {
   }
 
   const inviteSubject =
-    /\b(job alert|jobs? for you|new jobs?|recommended jobs?|job matches?|jobs? you may like|of the week|jobtogether|invit(e|ation)|you('re| are) invited|new role|open role|hiring|applied|wellfound|angellist|otta|greenhouse|ashby|lever)\b/i.test(
+    /\b(job alert|jobs? for you|new jobs?|recommended jobs?|job matches?|jobs? you may like|of the week|jobtogether|invit(e|ation)|you('re| are) invited|new role|open role|hiring|applied|wellfound|angellist|otta|greenhouse|ashby|lever|naukri|instahyre|linkedin|indeed)\b/i.test(
       subject,
     );
   const inviteFrom =
-    /(linkedin\.com|linkedinemail\.com|indeedemail\.com|indeed\.com|glassdoor\.com|greenhouse-mail\.io|ashbyhq\.com|otta\.com|wellfound\.com|angel\.co|jobtogether\.com|lever\.co|builtin\.com|weworkremotely\.com|remoteok\.com|notifier@)/i.test(
+    /(linkedin\.com|linkedinemail\.com|indeedemail\.com|indeed\.com|naukri\.com|instahyre\.com|glassdoor\.com|greenhouse-mail\.io|ashbyhq\.com|otta\.com|wellfound\.com|angel\.co|jobtogether\.com|lever\.co|builtin\.com|weworkremotely\.com|remoteok\.com|notifier@)/i.test(
       from,
     );
   const inviteSnippet =

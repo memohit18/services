@@ -22,6 +22,7 @@ import { successResponse } from '../common/utils/api-response';
 import { CreateOutreachDraftDto } from './dto/create-outreach-draft.dto';
 import { GmailTestSendDto } from './dto/gmail-test-send.dto';
 import { ReviseOutreachDraftDto } from './dto/revise-outreach-draft.dto';
+import { ScheduleFollowUpDto } from './dto/schedule-followup.dto';
 import { GmailService } from './gmail.service';
 import { OutreachService } from './outreach.service';
 
@@ -183,5 +184,63 @@ export class OutreachController {
     return this.outreachService
       .cancel(user.userId, id)
       .then((data) => successResponse(data, 'Outreach cancelled'));
+  }
+
+  @Get('follow-ups')
+  @ApiOperation({ summary: 'List outreach follow-up reminders' })
+  listFollowUps(@CurrentUser() user: CurrentUserPayload) {
+    return this.outreachService
+      .listFollowUps(user.userId)
+      .then((data) => successResponse(data));
+  }
+
+  @Post('drafts/:id/follow-ups')
+  @ApiOperation({
+    summary:
+      'Schedule a follow-up reminder (does not send until explicitly approved)',
+  })
+  scheduleFollowUp(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ScheduleFollowUpDto,
+  ) {
+    return this.outreachService
+      .scheduleFollowUp(user.userId, id, dto)
+      .then((data) => successResponse(data, 'Follow-up scheduled'));
+  }
+
+  @Post('follow-ups/:id/request-approval')
+  @ApiOperation({ summary: 'Mark follow-up as awaiting send approval' })
+  requestFollowUpApproval(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.outreachService
+      .requestFollowUpApproval(user.userId, id)
+      .then((data) => successResponse(data, 'Follow-up awaiting approval'));
+  }
+
+  @Post('follow-ups/:id/approve-send')
+  @ApiOperation({
+    summary: 'Approve and send follow-up via connected Gmail',
+  })
+  approveFollowUpSend(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.outreachService
+      .approveFollowUpSend(user.userId, id)
+      .then((data) => successResponse(data, 'Follow-up sent'));
+  }
+
+  @Post('follow-ups/:id/cancel')
+  @ApiOperation({ summary: 'Cancel a pending follow-up' })
+  cancelFollowUp(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.outreachService
+      .cancelFollowUp(user.userId, id)
+      .then((data) => successResponse(data, 'Follow-up cancelled'));
   }
 }
