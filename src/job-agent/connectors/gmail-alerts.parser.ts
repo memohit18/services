@@ -1,7 +1,11 @@
 import type { GmailDiscoveryMessage } from '../../outreach/gmail.service';
 import type { DiscoveredListing } from './connector.types';
+import { parseBoardAlertCards } from './gmail-alerts.board-cards';
 import {
+  alertJobKey,
+  BODY_TITLE_BOARDS,
   detectAlertBoard,
+  parseAlertJobRef,
   PHASE3_JOB_HOST_RE,
 } from './gmail-alerts.boards';
 import {
@@ -30,7 +34,7 @@ const JOB_URL_RE = /https?:\/\/[^\s<>"'\)\]]+/gi;
 const JOBISH_HOST_RE = PHASE3_JOB_HOST_RE;
 
 const SKIP_URL_RE =
-  /(unsubscribe|preferenc|privacy|terms|support|mailto:|cdn\.|static\.|pixel|tracking|facebook\.com|twitter\.com|instagram\.com|youtube\.com|linkedin\.com\/comm|accounts\.google|settings\/email)/i;
+  /(unsubscribe|preferenc|privacy|terms|support|mailto:|cdn\.|static\.|pixel|tracking|facebook\.com|twitter\.com|instagram\.com|youtube\.com|linkedin\.com\/comm\/(?!jobs\/view)|accounts\.google|settings\/email)/i;
 
 const TRACKING_STRIP_RE =
   /([?&](utm_[^=]+|trk|trackingId|e=[^&]+|from)=[^&]*)/gi;
@@ -49,16 +53,31 @@ export function parseJobAlertMessages(
     const digest = isDigestAlertMessage(message);
     const body = message.bodyText || '';
 
-    // 1) Preferred path: structured job cards (Wellfound photo-list emails, etc.)
-    const cards = parseJobCardsFromMessage({
+    // 1) LinkedIn / Naukri / Indeed / Instahyre: per-board block parsing keyed
+    //    by the board's job id (title from the email body, never the slug).
+    const boardCards = parseBoardAlertCards({
       subject: message.subject,
       from: message.from,
       bodyText: body,
-    }).filter(isValidJobCard);
+    });
+
+    // 2) Structured job cards (Wellfound photo-list emails, ATS invites, etc.)
+    const genericCards = parseJobCardsFromMessage({
+      subject: message.subject,
+      from: message.from,
+      bodyText: body,
+    })
+      .filter(isValidJobCard)
+      // Board-parsed jobs already cover their own links.
+      .filter(
+        (card) => !parseAlertJobRef(card.applyUrl) || boardCards.length === 0,
+      );
+
+    const cards = [...boardCards, ...genericCards];
 
     if (cards.length > 0) {
       for (const card of cards) {
-        const externalId = `gmail:${stableUrlKey(card.applyUrl)}`;
+        const externalId = `gmail:${alertJobKey(card.applyUrl)}`;
         if (byExternalId.has(externalId)) continue;
         byExternalId.set(externalId, {
           externalId,
@@ -81,7 +100,7 @@ export function parseJobAlertMessages(
             board: card.board,
             remoteClass: card.remoteClass,
             salaryText: card.salaryText,
-            parsedVia: 'job_card',
+            parsedVia: boardCards.includes(card) ? 'board_card' : 'job_card',
             validated: true,
           },
         });
@@ -89,7 +108,7 @@ export function parseJobAlertMessages(
       continue;
     }
 
-    // 2) Fallback: URL-anchored extraction when cards couldn't be split.
+    // 3) Fallback: URL-anchored extraction when cards couldn't be split.
     const haystack = [message.subject, message.snippet, body]
       .filter(Boolean)
       .join('\n');
@@ -101,7 +120,7 @@ export function parseJobAlertMessages(
       if (isTrackingOrOpaqueJobUrl(url)) continue;
       if (SKIP_URL_RE.test(url)) continue;
 
-      const externalId = `gmail:${stableUrlKey(url)}`;
+      const externalId = `gmail:${alertJobKey(url)}`;
       if (byExternalId.has(externalId)) continue;
 
       const fromUrl = extractFieldsFromUrl(url);
@@ -111,7 +130,11 @@ export function parseJobAlertMessages(
         subject: message.subject,
         from: message.from,
       });
-      const fields = mergeExtractedFields(fromUrl, fromContext);
+      const fields = mergeExtractedFields(fromUrl, fromContext, {
+        preferContextTitle: BODY_TITLE_BOARDS.has(
+          detectAlertBoard({ url, from: message.from }),
+        ),
+      });
 
       let title = fields.title;
       if (
@@ -298,7 +321,7 @@ function extractJobUrls(
       /\/apply\b/i.test(url);
     if (!jobish && !options.digest) continue;
     if (!jobish && options.digest && !looksLikeJobLanding(url)) continue;
-    const key = stableUrlKey(url);
+    const key = alertJobKey(url);
     if (seen.has(key)) continue;
     seen.add(key);
     cleaned.push(url);
@@ -345,14 +368,6 @@ function sanitizeUrl(raw: string): string | null {
   }
 }
 
-function stableUrlKey(url: string): string {
-  try {
-    const parsed = new URL(url);
-    return `${parsed.host}${parsed.pathname}`.toLowerCase();
-  } catch {
-    return url.toLowerCase();
-  }
-}
 
 function guessCompany(from: string, subject: string): string {
   const atMatch = subject.match(/\bat\s+([A-Z][\w .&'-]{1,60})/);

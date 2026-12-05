@@ -297,9 +297,9 @@ export class GmailService {
         `newer_than:${lookbackDays}d`,
         '-subject:(unsubscribe OR "email preferences" OR "manage preferences")',
         '(',
-        'subject:(invite OR invitation OR "job alert" OR "jobs for you" OR "new jobs" OR "recommended jobs" OR "job matches" OR "jobs you may like" OR "of the week" OR jobtogether OR "new role" OR wellfound)',
+        'subject:(invite OR invitation OR "job alert" OR "jobs for you" OR "new jobs" OR "recommended jobs" OR "job matches" OR "jobs you may like" OR "of the week" OR jobtogether OR "new role" OR wellfound OR naukri OR instahyre)',
         'OR',
-        'from:(linkedin.com OR linkedinemail.com OR indeedemail.com OR indeed.com OR glassdoor.com OR lev.el OR greenhouse-mail.io OR ashbyhq.com OR otta.com OR wellfound.com OR angel.co OR jobtogether.com OR notifier@)',
+        'from:(linkedin.com OR linkedinemail.com OR indeedemail.com OR indeed.com OR naukri.com OR instahyre.com OR glassdoor.com OR lever.co OR greenhouse-mail.io OR ashbyhq.com OR otta.com OR wellfound.com OR angel.co OR jobtogether.com OR notifier@)',
         ')',
       ].join(' ');
 

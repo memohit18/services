@@ -37,3 +37,112 @@ export function detectAlertBoard(input: {
 /** Hosts we treat as job-detail links in alert emails (Phase 3 India boards). */
 export const PHASE3_JOB_HOST_RE =
   /(linkedin\.com\/jobs|naukri\.com\/job|instahyre\.com\/job|indeed\.com\/viewjob|indeed\.com\/rc\/clk|indeed\.com\/pagead|glassdoor\.com|lever\.co|greenhouse\.io|ashbyhq\.com|otta\.com|wellfound\.com|angel\.co|jobtogether\.com|hirist\.tech|dice\.com|builtin\.com|weworkremotely\.com|remoteok\.com|boards\.|careers\.|jobs\.|apply\.)/i;
+
+/** Boards whose URL slugs are unreliable titles — the email body title wins. */
+export const BODY_TITLE_BOARDS: ReadonlySet<AlertBoardKey> = new Set([
+  'linkedin',
+  'naukri',
+  'indeed',
+  'instahyre',
+]);
+
+export type AlertJobRef = {
+  board: 'linkedin' | 'naukri' | 'indeed' | 'instahyre';
+  jobId: string;
+  /** Stable dedupe key, e.g. `linkedin:3912345678` or `indeed:abc123`. */
+  key: string;
+  /** Tracking-free detail URL we store as the apply/source URL. */
+  canonicalUrl: string;
+};
+
+/**
+ * Pull the board's own job id out of an alert link so that tracking variants
+ * (`/comm/jobs/view`, `/rc/clk?jk=`, `?src=jobAlert`) collapse to one job.
+ */
+export function parseAlertJobRef(rawUrl: string): AlertJobRef | null {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  const host = url.host.toLowerCase();
+  const path = url.pathname;
+
+  if (/(^|\.)linkedin\.com$/.test(host)) {
+    const id =
+      path.match(/\/jobs\/view\/(?:[^/]*?-)?(\d{6,})/i)?.[1] ||
+      url.searchParams.get('currentJobId') ||
+      null;
+    if (!id || !/^\d{6,}$/.test(id)) return null;
+    return {
+      board: 'linkedin',
+      jobId: id,
+      key: `linkedin:${id}`,
+      canonicalUrl: `https://www.linkedin.com/jobs/view/${id}`,
+    };
+  }
+
+  if (/(^|\.)indeed\.com$/.test(host)) {
+    const jk = url.searchParams.get('jk') || url.searchParams.get('vjk');
+    if (!jk || !/^[a-z0-9]{8,32}$/i.test(jk)) return null;
+    // Keep the country host (in.indeed.com); tracker subdomains go to www.
+    const viewHost = /^(click|engage|cts|clk|t|email)\./.test(host)
+      ? 'www.indeed.com'
+      : host;
+    return {
+      board: 'indeed',
+      jobId: jk.toLowerCase(),
+      key: `indeed:${jk.toLowerCase()}`,
+      canonicalUrl: `https://${viewHost}/viewjob?jk=${jk}`,
+    };
+  }
+
+  if (/(^|\.)naukri\.com$/.test(host)) {
+    // /job-listings-<slug>-<id> (id is the trailing 9-14 digits) or ?jobId=
+    const id =
+      path.match(/\/job-listings-[^/]*?-(\d{9,14})\/?$/i)?.[1] ||
+      url.searchParams.get('jobId') ||
+      url.searchParams.get('jobid') ||
+      null;
+    if (!id || !/^\d{6,14}$/.test(id)) return null;
+    const canonicalPath = /\/job-listings-/i.test(path) ? path : null;
+    return {
+      board: 'naukri',
+      jobId: id,
+      key: `naukri:${id}`,
+      canonicalUrl: canonicalPath
+        ? `https://www.naukri.com${canonicalPath}`
+        : `https://www.naukri.com/job-listings-${id}`,
+    };
+  }
+
+  if (/(^|\.)instahyre\.com$/.test(host)) {
+    // /job-312345-backend-engineer-at-zeta-bangalore/
+    const id = path.match(/\/job-(\d{3,})(?:[-/]|$)/i)?.[1] || null;
+    if (!id) return null;
+    return {
+      board: 'instahyre',
+      jobId: id,
+      key: `instahyre:${id}`,
+      canonicalUrl: `https://www.instahyre.com${path}`,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Dedupe key for an alert job link: board job id when we can read one,
+ * otherwise host+path (the previous behaviour).
+ */
+export function alertJobKey(url: string): string {
+  const ref = parseAlertJobRef(url);
+  if (ref) return ref.key;
+  try {
+    const parsed = new URL(url);
+    return `${parsed.host}${parsed.pathname}`.toLowerCase();
+  } catch {
+    return url.toLowerCase();
+  }
+}

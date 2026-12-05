@@ -1,3 +1,4 @@
+import { alertJobKey, BODY_TITLE_BOARDS, detectAlertBoard } from './gmail-alerts.boards';
 import {
   inferEmploymentType,
   inferRemoteClass,
@@ -94,9 +95,10 @@ function parseStructuredCards(body: string): ParsedJobCard[] {
       companyFromUrl(applyUrl) ||
       'Unknown company';
 
-    const title =
-      titleFromJobSlugFromUrl(applyUrl) ||
-      line;
+    // Body title wins on boards whose slugs are noisy (Naukri/Instahyre/…).
+    const title = BODY_TITLE_BOARDS.has(detectAlertBoard({ url: applyUrl }))
+      ? line
+      : titleFromJobSlugFromUrl(applyUrl) || line;
 
     if (!isUsableJobTitle(title) || isGarbageJobTitle(title)) continue;
 
@@ -318,12 +320,7 @@ function sanitizeUrl(raw: string): string | null {
 }
 
 function stableUrlKey(url: string): string {
-  try {
-    const parsed = new URL(url);
-    return `${parsed.host}${parsed.pathname}`.toLowerCase();
-  } catch {
-    return url.toLowerCase();
-  }
+  return alertJobKey(url);
 }
 
 function titleFromJobSlugFromUrl(url: string): string | null {

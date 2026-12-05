@@ -316,9 +316,15 @@ export function extractFieldsFromContext(input: {
 export function mergeExtractedFields(
   fromUrl: ExtractedJobFields,
   fromContext: Omit<ExtractedJobFields, 'board'>,
+  options?: { preferContextTitle?: boolean },
 ): ExtractedJobFields {
-  // Prefer URL slug titles (stable across boards) over nearby CTA-ish lines.
-  const title = pickBestTitle(fromUrl.title, fromContext.title);
+  // Prefer URL slug titles (stable across boards) over nearby CTA-ish lines —
+  // except on boards whose slugs mix in company/city/experience (Naukri etc.).
+  const title = pickBestTitle(
+    fromUrl.title,
+    fromContext.title,
+    options?.preferContextTitle ?? false,
+  );
   const companyName =
     (fromContext.companyName && isUsableCompanyName(fromContext.companyName)
       ? fromContext.companyName
@@ -391,6 +397,7 @@ export function inferEmploymentType(
 function pickBestTitle(
   urlTitle: string | null,
   contextTitle: string | null,
+  preferContext: boolean,
 ): string | null {
   const urlOk = urlTitle && isUsableJobTitle(urlTitle) ? urlTitle : null;
   const ctxOk =
@@ -399,6 +406,7 @@ function pickBestTitle(
     !isCtaOrChromeText(contextTitle)
       ? contextTitle
       : null;
+  if (preferContext && ctxOk) return ctxOk;
   if (urlOk && ctxOk) {
     // Prefer the longer, more specific role string when both are valid.
     return ctxOk.length > urlOk.length + 4 ? ctxOk : urlOk;
