@@ -1,3 +1,5 @@
+import { gunzipSync } from 'zlib';
+
 /** Detect which job board an alert URL / from-header belongs to. */
 
 export type AlertBoardKey =
@@ -62,7 +64,7 @@ export type AlertJobRef = {
 export function parseAlertJobRef(rawUrl: string): AlertJobRef | null {
   let url: URL;
   try {
-    url = new URL(rawUrl);
+    url = new URL(unwrapAlertRedirect(rawUrl));
   } catch {
     return null;
   }
@@ -95,6 +97,19 @@ export function parseAlertJobRef(rawUrl: string): AlertJobRef | null {
       jobId: jk.toLowerCase(),
       key: `indeed:${jk.toLowerCase()}`,
       canonicalUrl: `https://${viewHost}/viewjob?jk=${jk}`,
+    };
+  }
+
+  if (/(^|\.)naukri\.com$/.test(host) && /applyBroadcastMail/i.test(path)) {
+    // Recruiter invite ("Job invite from recruiter") — apply link carries the
+    // mail-job id; there is no public job-listings URL in these emails.
+    const id = url.searchParams.get('mid') || url.searchParams.get('f');
+    if (!id || !/^\d{6,14}$/.test(id)) return null;
+    return {
+      board: 'naukri',
+      jobId: id,
+      key: `naukri:rmj:${id}`,
+      canonicalUrl: url.toString(),
     };
   }
 
@@ -145,4 +160,70 @@ export function alertJobKey(url: string): string {
   } catch {
     return url.toLowerCase();
   }
+}
+
+const MAX_REDIRECT_DEPTH = 3;
+
+/**
+ * Peel click-tracking wrappers off alert links so the board job URL is visible:
+ *   - Indeed `cts.indeed.com/v3/<gzip+base64 JSON>/…` → JSON `u`
+ *   - ESP click links `…/CL0/<percent-encoded URL>/1/…` (Instahyre via SES)
+ *   - `?url=` / `?u=` / `?redirect=` / `?dest=` style redirects
+ * Only the target URL is kept; any other tracking payload is discarded.
+ */
+export function unwrapAlertRedirect(rawUrl: string): string {
+  let current = rawUrl;
+  for (let depth = 0; depth < MAX_REDIRECT_DEPTH; depth += 1) {
+    const next = unwrapOnce(current);
+    if (!next || next === current) return current;
+    current = next;
+  }
+  return current;
+}
+
+function unwrapOnce(rawUrl: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+
+  if (/(^|\.)cts\.indeed\.com$/i.test(url.host)) {
+    const blob = url.pathname.split('/').filter(Boolean)[1];
+    if (!blob) return null;
+    try {
+      const json = gunzipSync(
+        Buffer.from(blob.replace(/-/g, '+').replace(/_/g, '/'), 'base64'),
+      ).toString('utf8');
+      const target = (JSON.parse(json) as { u?: unknown }).u;
+      return typeof target === 'string' && /^https?:\/\//i.test(target)
+        ? target
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  const cl0 = rawUrl.match(/\/CL0\/(https?(?::|%3A)[^/]+)/i);
+  if (cl0?.[1]) {
+    try {
+      return decodeURIComponent(cl0[1]);
+    } catch {
+      return null;
+    }
+  }
+
+  for (const key of [
+    'url',
+    'u',
+    'redirect',
+    'redirect_url',
+    'dest',
+    'target',
+  ]) {
+    const value = url.searchParams.get(key);
+    if (value && /^https?:\/\//i.test(value)) return value;
+  }
+  return null;
 }

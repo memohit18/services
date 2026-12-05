@@ -91,9 +91,20 @@ export function parseBoardAlertCards(input: {
     .map(parseAll)
     .reduce((best, next) => (score(next) > score(best) ? next : best));
 
-  // Single-job alert with no usable block: fall back to "Role at Company" subject.
-  if (order.length === 1 && !fields[0]) {
-    fields[0] = fromSubject(input.subject);
+  // Single-job emails (Instahyre "Job | X at Y (Loc)", Indeed "X @ Y"):
+  // the subject is the most reliable title/company; the body adds the rest.
+  if (order.length === 1) {
+    const subject = fromSubject(input.subject);
+    if (subject) {
+      const body = fields[0];
+      fields[0] = {
+        ...subject,
+        locationText: body?.locationText ?? subject.locationText,
+        salaryText: body?.salaryText ?? null,
+        experienceText: body?.experienceText ?? null,
+        context: [subject.context, body?.context].filter(Boolean).join(' | '),
+      };
+    }
   }
 
   const cards: ParsedJobCard[] = [];
@@ -239,11 +250,23 @@ function parseBlock(
   if (texts.length === 0) return null;
 
   // Title: first line that reads like a role (not location / pay / experience).
-  const titleIdx = texts.findIndex((text) => isTitleCandidate(text));
+  // Naukri recruiter invites: "Hiring for <Company>" / "Posted by <Recruiter>".
+  let companyHint: string | null = null;
+  const fieldTexts = texts.filter((text) => {
+    const hiringFor = text.match(/^hiring for\s+(.{2,80})$/i);
+    if (hiringFor) {
+      const name = hiringFor[1].trim();
+      if (!companyHint && isUsableCompanyName(name)) companyHint = name;
+      return false;
+    }
+    return !/^posted by\s+/i.test(text);
+  });
+
+  const titleIdx = fieldTexts.findIndex((text) => isTitleCandidate(text));
   if (titleIdx < 0) return null;
 
-  let title = texts[titleIdx];
-  let companyName: string | null = null;
+  let title = fieldTexts[titleIdx];
+  let companyName: string | null = companyHint;
   let locationText: string | null = null;
 
   // "Backend Engineer at Zeta" (Instahyre, some LinkedIn subjects)
@@ -253,7 +276,7 @@ function parseBlock(
     if (isUsableCompanyName(at[2].trim())) companyName = at[2].trim();
   }
 
-  const rest = texts.slice(titleIdx + 1, titleIdx + 7);
+  const rest = fieldTexts.slice(titleIdx + 1, titleIdx + 7);
   let salaryText: string | null = null;
   let experienceText: string | null = null;
 
@@ -290,7 +313,7 @@ function parseBlock(
     locationText: normalizeLocationHint(locationText),
     salaryText,
     experienceText,
-    context: texts.slice(titleIdx, titleIdx + 7).join(' | '),
+    context: fieldTexts.slice(titleIdx, titleIdx + 7).join(' | '),
   };
 }
 
@@ -310,6 +333,14 @@ function isTitleCandidate(
     );
   }
   return true;
+}
+
+/** Short, comma-separated text that mentions at least one known place. */
+function looksLikePlace(text: string): boolean {
+  if (!LOCATION_RE.test(text)) return false;
+  if (/\d|₹|\$/.test(text)) return false;
+  if (isTitleCandidate(text, { strict: true })) return false;
+  return text.split(/\s+/).length <= 6;
 }
 
 /** Only place words ("Pune, Maharashtra", "India (Remote)") — not "Globex India". */
@@ -344,7 +375,12 @@ function splitCompanyAndLocation(
     .map((part) => part.trim())
     .filter(Boolean);
   const company = cleanCompany(parts[0] ?? '');
-  const location = parts.slice(1).find((part) => isLocationLine(part)) ?? null;
+  // After the company separator a looser check is safe: "Pune District,
+  // Maharashtra" / "Indiranagar, Bengaluru, Karnataka" are places.
+  const location =
+    parts
+      .slice(1)
+      .find((part) => isLocationLine(part) || looksLikePlace(part)) ?? null;
 
   if (!company || !isUsableCompanyName(company)) {
     return { company: null, location };
@@ -374,17 +410,31 @@ function score(fields: Array<BlockFields | null>): number {
   }, 0);
 }
 
+/**
+ * Single-job subjects:
+ *   Instahyre: "Job | ML Engineer at Codefeast (Work From Home)"
+ *   Indeed:    "Senior Full Stack Developer @ Moyo Innovations"
+ *   Generic:   "Senior Platform Engineer at Notion"
+ * Digest subjects ("X at Y and 19 more new jobs") are rejected.
+ */
 function fromSubject(subject: string): BlockFields | null {
-  const clean = (subject || '').replace(/^(re:|fwd:)\s*/gi, '').trim();
-  const at = clean.match(
-    /^(.{3,100}?)\s+at\s+([^|·,–—-]{2,60})(?:\s*[-–—|].*)?$/i,
+  const clean = (subject || '')
+    .replace(/^(re:|fwd:)\s*/gi, '')
+    .replace(/^[^A-Za-z0-9]+/, '')
+    .replace(/^job\s*\|\s*/i, '')
+    .trim();
+  if (/\b(and\s+)?\d+\s+more\b/i.test(clean)) return null;
+
+  const match = clean.match(
+    /^(.{3,100}?)\s+(?:at|@)\s+([^|·,–—(]{2,60}?)\s*(?:\(([^)]{2,60})\))?\s*(?:[-–—|].*)?$/i,
   );
-  if (!at || !isUsableJobTitle(at[1].trim())) return null;
-  const company = at[2].trim();
+  if (!match || !isUsableJobTitle(match[1].trim())) return null;
+  const company = match[2].trim();
+  const location = match[3]?.trim() ?? null;
   return {
-    title: at[1].trim(),
+    title: match[1].trim(),
     companyName: isUsableCompanyName(company) ? company : null,
-    locationText: null,
+    locationText: location && isLocationLine(location) ? location : null,
     salaryText: null,
     experienceText: null,
     context: clean,
