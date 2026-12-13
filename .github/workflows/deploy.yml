@@ -1,0 +1,140 @@
+name: Deploy services
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # manual "Run workflow" button in the Actions tab
+    inputs:
+      restart:
+        description: Which processes to restart
+        type: choice
+        default: auto
+        options: [auto, api, worker, both]
+
+# Never run two deploys at once; a newer push waits for the running one.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read # the job only needs to read; GitHub's token gets nothing more
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # Secrets can live in the "production" environment, which can be
+    # restricted to the main branch (Settings -> Environments).
+    environment: production
+    steps:
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          # "auto" on push; on a manual run, whatever was picked in the dropdown.
+          RESTART_MODE: ${{ inputs.restart || 'auto' }}
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_SSH_PORT }}
+          fingerprint: ${{ secrets.VPS_SSH_FINGERPRINT }} # verifies it is really your server
+          envs: RESTART_MODE
+          command_timeout: 20m
+          script: |
+            set -euo pipefail
+
+            # Non-interactive SSH skips your shell profile; load nvm if Node came from it.
+            export NVM_DIR="$HOME/.nvm"
+            [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
+
+            APP_DIR=/var/www/services/services
+            # Last commit that deployed successfully. Kept outside the repo so git
+            # never sees it, and only written at the very end, so a failed deploy
+            # is retried in full by the next one.
+            STATE_FILE="$HOME/.deploy-state/services.sha"
+            mkdir -p "$(dirname "$STATE_FILE")"
+
+            cd "$APP_DIR"
+
+            echo "==> Pulling latest code"
+            git checkout main
+            git pull --ff-only origin main
+
+            echo "==> Syncing db-schema submodule to the commit this repo pins"
+            git submodule sync --recursive
+            git submodule update --init --recursive
+
+            NEW_SHA=$(git rev-parse HEAD)
+            LAST_SHA=$(cat "$STATE_FILE" 2>/dev/null || true)
+
+            RESTART_MODE="${RESTART_MODE:-auto}"
+            echo "==> Working out what to restart (mode: $RESTART_MODE)"
+            case "$RESTART_MODE" in
+              api)    TARGETS="api" ;;
+              worker) TARGETS="worker" ;;
+              both)   TARGETS="api worker" ;;
+              *)
+                if [ -n "$LAST_SHA" ] && git cat-file -e "$LAST_SHA^{commit}" 2>/dev/null; then
+                  echo "Changes since last deploy ($LAST_SHA):"
+                  git diff --name-only "$LAST_SHA" "$NEW_SHA" | sed 's/^/  /'
+                  TARGETS=$(git diff --name-only "$LAST_SHA" "$NEW_SHA" | node scripts/deploy-targets.mjs)
+                else
+                  echo "No record of a previous deploy; restarting everything."
+                  TARGETS="api worker"
+                fi
+                ;;
+            esac
+
+            # The worker must always exist, even when only the API changed.
+            WORKER_RUNNING=true
+            pm2 describe services-worker > /dev/null 2>&1 || WORKER_RUNNING=false
+            if [ "$WORKER_RUNNING" = false ] && [[ " $TARGETS " != *" worker "* ]]; then
+              echo "services-worker is not in pm2; it will be started."
+              TARGETS="$TARGETS worker"
+            fi
+            TARGETS=$(echo $TARGETS) # trim spaces
+
+            if [ -z "$TARGETS" ]; then
+              echo "==> Nothing that runs on the server changed. Skipping build and restarts."
+              echo "$NEW_SHA" > "$STATE_FILE"
+              exit 0
+            fi
+            echo "==> Will restart: $TARGETS"
+
+            echo "==> Installing dependencies"
+            npm install
+
+            echo "==> Applying Prisma migrations"
+            npm run prisma:migrate:deploy
+
+            echo "==> Building"
+            npm run build
+
+            if [[ " $TARGETS " == *" api "* ]]; then
+              echo "==> Restarting API"
+              pm2 restart services --update-env
+            fi
+
+            if [[ " $TARGETS " == *" worker "* ]]; then
+              echo "==> Restarting job-agent worker"
+              if [ "$WORKER_RUNNING" = true ]; then
+                pm2 restart services-worker --update-env
+              else
+                pm2 start npm --name services-worker -- run start:worker:prod
+              fi
+            fi
+
+            pm2 save
+
+            echo "==> Health checks"
+            sleep 10
+            curl --fail --silent --show-error http://localhost:3303/health
+            echo
+            WORKER_PID=$(pm2 pid services-worker)
+            if [ -z "$WORKER_PID" ] || [ "$WORKER_PID" = "0" ]; then
+              echo "services-worker is not running. Check: pm2 logs services-worker"
+              exit 1
+            fi
+
+            echo "$NEW_SHA" > "$STATE_FILE"
+            echo "==> Deployed $(git rev-parse --short HEAD) (db-schema $(git -C db-schema rev-parse --short HEAD)); restarted: $TARGETS"
