@@ -27,6 +27,20 @@ jobs:
     # restricted to the main branch (Settings -> Environments).
     environment: production
     steps:
+      - name: Slack — deploy started
+        continue-on-error: true
+        uses: slackapi/slack-github-action@v2.1.1
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload: |
+            text: ":rocket: *services* deploy started"
+            blocks:
+              - type: section
+                text:
+                  type: mrkdwn
+                  text: ":rocket: *services* deploy started\n*By:* ${{ github.actor }}\n*Commit:* `${{ github.sha }}`\n*Mode:* `${{ inputs.restart || 'auto' }}`\n*Run:* <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View Actions>"
+
       - name: Deploy over SSH
         uses: appleboy/ssh-action@v1.2.0
         env:
@@ -138,3 +152,33 @@ jobs:
 
             echo "$NEW_SHA" > "$STATE_FILE"
             echo "==> Deployed $(git rev-parse --short HEAD) (db-schema $(git -C db-schema rev-parse --short HEAD)); restarted: $TARGETS"
+
+      - name: Slack — deploy succeeded
+        if: success()
+        continue-on-error: true
+        uses: slackapi/slack-github-action@v2.1.1
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload: |
+            text: ":white_check_mark: *services* deploy succeeded"
+            blocks:
+              - type: section
+                text:
+                  type: mrkdwn
+                  text: ":white_check_mark: *services* deploy succeeded\n*By:* ${{ github.actor }}\n*Commit:* `${{ github.sha }}`\n*Mode:* `${{ inputs.restart || 'auto' }}`\n*Run:* <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View Actions>"
+
+      - name: Slack — deploy failed
+        if: failure()
+        continue-on-error: true
+        uses: slackapi/slack-github-action@v2.1.1
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload: |
+            text: ":x: *services* deploy failed"
+            blocks:
+              - type: section
+                text:
+                  type: mrkdwn
+                  text: ":x: *services* deploy failed\n*By:* ${{ github.actor }}\n*Commit:* `${{ github.sha }}`\n*Mode:* `${{ inputs.restart || 'auto' }}`\n*Run:* <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View Actions>"
