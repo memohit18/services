@@ -5,6 +5,7 @@ import {
   dayBoundsUtc,
   startOfLocalCalendarDay,
 } from '../aggregator/daily-aggregator.engine';
+import { findPlannedMeals } from '../repositories/planned-meals';
 import { DailyCheckinRepository } from '../repositories/daily-checkin.repository';
 import { HydrationLogRepository } from '../repositories/hydration-log.repository';
 import { WorkoutSessionLogRepository } from '../repositories/workout-session-log.repository';
@@ -34,6 +35,7 @@ export class DailyAggregatorService {
       dietPlan,
       workoutPlan,
       existing,
+      plannedMeals,
     ] = await Promise.all([
       this.prisma.mealLog.findMany({
         where: {
@@ -50,6 +52,8 @@ export class DailyAggregatorService {
           status: true,
           actualCalories: true,
           actualProtein: true,
+          mealPlanItemId: true,
+          mealPlanItem: { select: { mealType: true } },
         },
       }),
       this.hydrationLogRepository.findForDay(userId, start, end),
@@ -71,10 +75,15 @@ export class DailyAggregatorService {
         select: { id: true },
       }),
       this.dailyCheckinRepository.findByUserAndDate(userId, checkInDate),
+      findPlannedMeals(this.prisma, userId, checkInDate),
     ]);
 
     const aggregated = aggregateDailyCheckin({
-      mealLogs,
+      mealLogs: mealLogs.map(({ mealPlanItem, ...log }) => ({
+        ...log,
+        mealType: mealPlanItem?.mealType ?? 'other',
+      })),
+      plannedMeals,
       hydrationLogs,
       workoutSessions,
       progressLogs,

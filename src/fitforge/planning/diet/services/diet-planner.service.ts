@@ -1,3 +1,4 @@
+import { resolveMealStatus } from '../../../shared/utils/meal-status';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { DailyCheckin, DietPlan, FoodMaster, MealPlanItem } from '@prisma/client';
 import { MEAL_TYPES } from '../../../../../db-schema/postgres/constants/fitforge-values';
@@ -357,7 +358,7 @@ function buildMealSlots(
     const itemStatuses = slotItems.map(
       (item) => logsByItemId.get(item.id)?.status ?? 'pending',
     );
-    const status = resolveSlotStatus(itemStatuses);
+    const status = resolveMealStatus(itemStatuses);
     const macros = slotItems.reduce(
       (acc, item) => ({
         calories: acc.calories + item.calories,
@@ -453,22 +454,6 @@ function resolveMealTag(
     return 'SATIETY';
   }
   return 'BALANCED';
-}
-
-function resolveSlotStatus(statuses: string[]) {
-  if (statuses.length === 0) {
-    return 'pending';
-  }
-  if (statuses.every((s) => s === 'completed' || s === 'replaced')) {
-    return 'completed';
-  }
-  if (statuses.every((s) => s === 'skipped')) {
-    return 'skipped';
-  }
-  if (statuses.some((s) => s === 'completed' || s === 'replaced')) {
-    return 'partial';
-  }
-  return 'pending';
 }
 
 function sumConsumedMacros(meals: ReturnType<typeof buildMealSlots>) {

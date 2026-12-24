@@ -1,3 +1,5 @@
+import { foodRule } from './food-rules';
+
 export type DietPromptFood = {
   name: string;
   calories: number;
@@ -13,6 +15,8 @@ export type DietPromptContext = {
   fitnessGoal: string;
   dailyCalories: number;
   dailyProtein: number;
+  dailyCarbs: number;
+  dailyFats: number;
   dietType: string;
   activityLevel: string;
   workoutDaysPerWeek: number | null;
@@ -38,7 +42,7 @@ export function buildDietPrompt(ctx: DietPromptContext): string {
         f.servingAmount && f.servingUnit
           ? `${f.servingAmount} ${f.servingUnit}`
           : f.servingSize || '1 serving';
-      return `- ${f.name} [portion ${portion}] (${f.calories} kcal, P${f.protein}/C${f.carbs}/F${f.fats})`;
+      return `- ${f.name} [portion ${portion}] (${f.calories} kcal, P${f.protein}/C${f.carbs}/F${f.fats}), max ${foodRule(f).perDay} per day`;
     })
     .join('\n');
 
@@ -48,6 +52,7 @@ User context:
 - Goal: ${ctx.fitnessGoal}
 - Engine daily calories (target): ${ctx.dailyCalories}
 - Engine daily protein (target g): ${ctx.dailyProtein}
+- Engine daily carbs / fat (target g): ${ctx.dailyCarbs} / ${ctx.dailyFats}
 - Diet type: ${ctx.dietType}
 - Activity: ${ctx.activityLevel}
 - Workout days/week: ${ctx.workoutDaysPerWeek ?? 'n/a'}
@@ -72,8 +77,8 @@ Return exactly this JSON shape:
   "goal": "Fat Loss",
   "dailyCalories": ${ctx.dailyCalories},
   "dailyProtein": ${ctx.dailyProtein},
-  "dailyCarbs": number,
-  "dailyFats": number,
+  "dailyCarbs": ${ctx.dailyCarbs},
+  "dailyFats": ${ctx.dailyFats},
   "meals": [
     {
       "dayNumber": 1,
@@ -93,15 +98,16 @@ Return exactly this JSON shape:
 Rules:
 - dailyCalories must be within 10% of ${ctx.dailyCalories}.
 - dailyProtein must be within 10% of ${ctx.dailyProtein}.
-- Split remaining calories between carbs (4 kcal/g) and fats (9 kcal/g).
 - meals must cover days 1..${ctx.days}.
 - Each day must include mealType values appropriate for ${ctx.mealsPerDay} meals/day from: breakfast, lunch, snack, dinner.
-- Build each meal from 2-4 foods that go together (a protein with a carb, for example). Use one entry per food, repeating dayNumber and mealType.
-- The foods of each day must really add up to about ${ctx.dailyCalories} kcal and at least ${ctx.dailyProtein} g protein. Calculate this from the catalog values.
-- Vary the combinations between days as far as the catalog allows.
+- Build each meal from 2-4 foods that Indians really eat together, e.g. roti + dal + sabzi + curd, or poha + peanuts + milk.
+- Where the catalog allows, include a vegetable at lunch and dinner, a pulse every day and a fruit every day.
+- Use one entry per food, repeating dayNumber and mealType.
+- The foods of each day must really add up to about ${ctx.dailyCalories} kcal, at least ${ctx.dailyProtein} g protein, ${ctx.dailyCarbs} g carbs and ${ctx.dailyFats} g fat. Calculate this from the catalog values.
+- Every day must have a different menu. Rotate breakfasts, pulses, vegetables, proteins and fruits across the week.
 - Prefer favorites and available foods.
 - Never include restricted foods or foods containing the user's allergies.
 - foodName MUST match the catalog exactly (case-insensitive match is ok).
 - quantity is servings relative to the catalog portion shown in brackets (e.g. Milk portion 240 ml → quantity 1 means 240 ml; quantity 1.5 means 360 ml).
-- Use quantities from 0.5 to 4 in steps of 0.5.`;
+- Use quantities from 0.5 to 4 in steps of 0.5, but whole numbers for foods counted in pieces. Never exceed a food's max per day.`;
 }

@@ -1,76 +1,106 @@
 import type { AiDietMeal } from './diet-response.schema';
-import { balancePlan } from './meal-balancer';
+import { foodKey, foodRule } from './food-rules';
+import { balancePlan, type FoodMacros } from './meal-balancer';
+
+const food = (
+  name: string,
+  calories: number,
+  protein: number,
+  carbs: number,
+  fats: number,
+): FoodMacros => ({ name, calories, protein, carbs, fats });
 
 const CATALOG = [
-  { name: 'Chicken Breast', calories: 165, protein: 31, fats: 3.6 },
-  { name: 'Egg', calories: 78, protein: 6, fats: 5 },
-  { name: 'Milk', calories: 150, protein: 8, fats: 8 },
-  { name: 'Paneer', calories: 265, protein: 18, fats: 20 },
-  { name: 'Rice', calories: 130, protein: 2.5, fats: 0.3 },
+  food('Chicken Breast', 165, 31, 0, 3.6),
+  food('Egg', 78, 6, 0.6, 5),
+  food('Milk', 150, 8, 12, 8),
+  food('Paneer', 265, 18, 3, 20),
+  food('Rice', 130, 2.5, 28, 0.3),
+  food('Roti', 119, 4.5, 18.6, 3),
+  food('Poha', 266, 4.2, 48.2, 5.6),
+  food('Upma', 224, 6.4, 36.4, 5.6),
+  food('Masoor Dal', 219, 13.5, 30.2, 5.6),
+  food('Rajma', 191, 13.1, 34.2, 0.8),
+  food('Curd', 92, 5.2, 7, 5),
+  food('Fish', 162, 22.9, 0, 7.2),
+  food('Banana', 105, 1.3, 26.9, 0.4),
+  food('Apple', 95, 0.5, 25.1, 0.3),
+  food('Peanuts', 176, 7.3, 6.4, 14.9),
+  food('Palak Sabzi', 67, 3, 3.8, 5.3),
+  food('Bhindi Sabzi', 66, 1.9, 4.5, 5.2),
 ];
-const TARGET = { calories: 2819, protein: 130 };
+const TARGET = { calories: 2819, protein: 130, carbs: 377, fats: 88 };
 
-const meal = (
-  mealType: AiDietMeal['mealType'],
-  foodName: string,
-  quantity: number,
-  dayNumber = 1,
-): AiDietMeal => ({ dayNumber, mealType, foodName, quantity });
+const day = (dayNumber: number): AiDietMeal[] =>
+  (
+    [
+      ['breakfast', 'Poha', 1],
+      ['breakfast', 'Milk', 4],
+      ['lunch', 'Roti', 2.5],
+      ['lunch', 'Masoor Dal', 1],
+      ['lunch', 'Palak Sabzi', 1],
+      ['snack', 'Banana', 1],
+      ['dinner', 'Paneer', 4],
+      ['dinner', 'Rice', 2],
+    ] as const
+  ).map(([mealType, foodName, quantity]) => ({
+    dayNumber,
+    mealType,
+    foodName,
+    quantity,
+  }));
 
-/** One small food per meal, the pattern that produced ~1,200 kcal days. */
-const thinDay = [
-  meal('breakfast', 'Milk', 1),
-  meal('lunch', 'Paneer', 1.5),
-  meal('snack', 'Egg', 2),
-  meal('dinner', 'Rice', 2),
-  meal('dinner', 'Chicken Breast', 1, 2),
-  meal('breakfast', 'Egg', 2, 2),
-  meal('lunch', 'Rice', 2, 2),
-  meal('snack', 'Milk', 1, 2),
-];
+const WEEK = [1, 2, 3, 4, 5, 6, 7].flatMap(day);
 
 describe('balancePlan', () => {
-  it('brings a far too small day up to its calorie and protein targets', () => {
-    for (const day of balancePlan(thinDay, CATALOG, TARGET)) {
-      expect(Math.abs(day.total.calories - 2819) / 2819).toBeLessThan(0.05);
-      expect(day.total.protein).toBeGreaterThanOrEqual(125);
+  const plan = balancePlan(WEEK, CATALOG, TARGET);
+
+  it('meets calories, protein, carbs and fat every day', () => {
+    expect(plan).toHaveLength(7);
+    for (const { total } of plan) {
+      expect(Math.abs(total.calories / TARGET.calories - 1)).toBeLessThan(0.05);
+      expect(total.protein).toBeGreaterThanOrEqual(TARGET.protein * 0.95);
+      expect(Math.abs(total.carbs / TARGET.carbs - 1)).toBeLessThan(0.1);
+      expect(Math.abs(total.fats / TARGET.fats - 1)).toBeLessThan(0.1);
     }
   });
 
-  it('scales an oversized day down', () => {
-    const big = ['breakfast', 'lunch', 'dinner'].flatMap((type) =>
-      ['Chicken Breast', 'Rice', 'Milk'].map((food) =>
-        meal(type as AiDietMeal['mealType'], food, 6),
-      ),
-    );
-    const [day] = balancePlan(big, CATALOG, { calories: 1800, protein: 100 });
-    expect(Math.abs(day.total.calories - 1800) / 1800).toBeLessThan(0.05);
-  });
-
-  it('keeps portions sensible and never introduces an unplanned food', () => {
-    const planned = new Set(thinDay.map((m) => m.foodName));
-    for (const day of balancePlan(thinDay, CATALOG, TARGET)) {
-      for (const item of day.meals) {
-        const food = CATALOG.find((f) => f.name === item.foodName)!;
-        expect(planned.has(item.foodName)).toBe(true);
-        expect(item.quantity).toBeGreaterThanOrEqual(0.5);
-        expect(item.quantity).toBeLessThanOrEqual(4);
-        expect(item.quantity * food.calories).toBeLessThanOrEqual(600);
+  it('keeps every food within its daily limit and portion step', () => {
+    for (const { meals } of plan) {
+      const perDay = new Map<string, number>();
+      for (const { foodName, quantity } of meals) {
+        const key = foodKey(foodName);
+        perDay.set(key, (perDay.get(key) ?? 0) + quantity);
+        const { step } = foodRule({ name: foodName, calories: 100 });
+        expect(quantity % step).toBe(0);
       }
-      const paneer = day.meals
-        .filter((m) => m.foodName === 'Paneer')
-        .reduce((sum, m) => sum + m.quantity, 0);
-      expect(paneer).toBeLessThanOrEqual(3.5);
-      expect((day.total.fats * 9) / day.total.calories).toBeLessThan(0.42);
+      for (const [name, quantity] of perDay) {
+        expect(quantity).toBeLessThanOrEqual(
+          foodRule({ name, calories: 100 }).perDay,
+        );
+      }
     }
   });
 
-  it('merges a food listed twice in the same meal', () => {
-    const [day] = balancePlan(
-      [meal('lunch', 'Rice', 1), meal('lunch', 'rice', 1)],
-      CATALOG,
-      { calories: 260, protein: 5 },
+  it('gives each day its own menu when the model repeats one', () => {
+    const menus = plan.map(({ meals }) =>
+      meals
+        .map((m) => m.mealType + m.foodName)
+        .sort()
+        .join(),
     );
-    expect(day.meals).toHaveLength(1);
+    expect(new Set(menus).size).toBe(7);
+  });
+
+  it('never adds foods the model left out when the user has allergies', () => {
+    const planned = new Set(WEEK.map((meal) => meal.foodName));
+    const strict = balancePlan(WEEK, CATALOG, TARGET, {
+      onlyPlannedFoods: true,
+    });
+    for (const { meals } of strict) {
+      for (const { foodName } of meals) {
+        expect(planned.has(foodName)).toBe(true);
+      }
+    }
   });
 });

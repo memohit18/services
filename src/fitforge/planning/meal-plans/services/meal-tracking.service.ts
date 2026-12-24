@@ -1,3 +1,4 @@
+import { countMeals } from '../../../shared/utils/meal-status';
 import {
   BadRequestException,
   Injectable,
@@ -154,7 +155,6 @@ export class MealTrackingService {
     let protein = 0;
     let carbs = 0;
     let fats = 0;
-    let completed = 0;
 
     for (const meal of today.meals) {
       if (
@@ -162,7 +162,6 @@ export class MealTrackingService {
         meal.status === 'replaced' ||
         meal.status === 'partial'
       ) {
-        completed += 1;
         const scale = meal.consumedQuantity ?? 1;
         calories += meal.actualCalories ?? Math.round(meal.calories * scale);
         protein +=
@@ -171,6 +170,11 @@ export class MealTrackingService {
         fats += Math.round(meal.fats * scale * 10) / 10;
       }
     }
+
+    const mealCounts = countMeals(
+      today.meals,
+      today.meals.map((meal) => ({ ...meal, mealPlanItemId: meal.id })),
+    );
 
     const calorieTarget = targets?.caloriesTarget ?? 0;
     const proteinTarget = targets?.proteinTarget ?? 0;
@@ -192,11 +196,11 @@ export class MealTrackingService {
       carbsTarget: targets?.carbsTarget ?? null,
       fatsTarget: targets?.fatsTarget ?? null,
       mealCompletionPercent:
-        today.meals.length === 0
+        mealCounts.assigned === 0
           ? 0
-          : Math.round((completed / today.meals.length) * 100),
-      mealsTotal: today.meals.length,
-      mealsCompleted: completed,
+          : Math.round((mealCounts.completed / mealCounts.assigned) * 100),
+      mealsTotal: mealCounts.assigned,
+      mealsCompleted: mealCounts.completed,
     };
   }
 

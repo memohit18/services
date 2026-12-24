@@ -7,6 +7,32 @@ function allergyTerms(allergies?: string | null): string[] {
     .filter((term) => term.length >= 3 && term !== 'none');
 }
 
+export function hasAllergies(allergies?: string | null): boolean {
+  return allergyTerms(allergies).length > 0;
+}
+
+const singularWords = (name: string) =>
+  name
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .map((word) => word.replace(/s$/, ''));
+
+/**
+ * Restricting "Oats" also blocks "Oats Cooked". Whole words only, so "Egg"
+ * does not block "Eggplant".
+ */
+export function nameMatchesRestriction(
+  foodName: string,
+  restrictedFoods: string[],
+): boolean {
+  const name = ` ${singularWords(foodName).join(' ')} `;
+  return restrictedFoods.some((restricted) => {
+    const words = singularWords(restricted).join(' ');
+    return words.length > 0 && name.includes(` ${words} `);
+  });
+}
+
 /**
  * True when a food's name mentions an allergy. Names cannot reveal every
  * ingredient (paneer contains lactose), so AI prompts must list allergies too.

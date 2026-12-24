@@ -7,10 +7,29 @@ describe('aggregateDailyCheckin', () => {
   it('sums hydration and derives meal compliance', () => {
     const result = aggregateDailyCheckin({
       mealLogs: [
-        { status: 'completed', actualCalories: 400, actualProtein: 30 },
-        { status: 'skipped', actualCalories: null, actualProtein: null },
-        { status: 'replaced', actualCalories: 350, actualProtein: 25 },
+        {
+          mealPlanItemId: null,
+          mealType: 'breakfast',
+          status: 'completed',
+          actualCalories: 400,
+          actualProtein: 30,
+        },
+        {
+          mealPlanItemId: null,
+          mealType: 'lunch',
+          status: 'skipped',
+          actualCalories: null,
+          actualProtein: null,
+        },
+        {
+          mealPlanItemId: null,
+          mealType: 'snack',
+          status: 'replaced',
+          actualCalories: 350,
+          actualProtein: 25,
+        },
       ],
+      plannedMeals: [],
       hydrationLogs: [{ amountMl: 250 }, { amountMl: 500 }],
       workoutSessions: [{ status: 'completed' }],
       progressLogs: [{ weightKg: 78.5, notes: 'good day' }],
@@ -33,6 +52,7 @@ describe('aggregateDailyCheckin', () => {
   it('gives no workout credit for a running or unfinished session', () => {
     const result = aggregateDailyCheckin({
       mealLogs: [],
+      plannedMeals: [],
       hydrationLogs: [],
       workoutSessions: [{ status: 'partial' }, { status: 'in_progress' }],
       progressLogs: [],
@@ -45,6 +65,7 @@ describe('aggregateDailyCheckin', () => {
   it('marks workout incomplete when only skipped sessions exist', () => {
     const result = aggregateDailyCheckin({
       mealLogs: [],
+      plannedMeals: [],
       hydrationLogs: [],
       workoutSessions: [{ status: 'skipped' }],
       progressLogs: [],
@@ -52,6 +73,37 @@ describe('aggregateDailyCheckin', () => {
       workoutPlanId: null,
     });
     expect(result.workoutCompleted).toBe(false);
+  });
+});
+
+describe('meal counts', () => {
+  const aggregate = (statuses: string[]) =>
+    aggregateDailyCheckin({
+      plannedMeals: [
+        { id: 'egg', mealType: 'breakfast' },
+        { id: 'milk', mealType: 'breakfast' },
+        { id: 'dal', mealType: 'lunch' },
+      ],
+      mealLogs: statuses.map((status, i) => ({
+        mealPlanItemId: ['egg', 'milk'][i],
+        mealType: 'breakfast',
+        status,
+        actualCalories: 100,
+        actualProtein: 10,
+      })),
+      hydrationLogs: [],
+      workoutSessions: [],
+      progressLogs: [],
+      dietPlanId: null,
+      workoutPlanId: null,
+    });
+
+  it('counts a meal once all of its foods are logged', () => {
+    expect(aggregate(['completed']).mealsCompleted).toBe(0);
+    expect(aggregate(['completed']).caloriesConsumed).toBe(100);
+    expect(aggregate(['completed', 'partial']).mealsCompleted).toBe(1);
+    expect(aggregate(['completed', 'skipped']).mealsCompleted).toBe(1);
+    expect(aggregate(['skipped', 'skipped']).mealsSkipped).toBe(1);
   });
 });
 

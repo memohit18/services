@@ -9,9 +9,14 @@ import {
   FitForgeCacheTTL,
   RedisService,
 } from '../../../infrastructure/redis/redis.service';
-import { nameMatchesAllergy } from '../../../shared/utils/allergies';
+import {
+  hasAllergies,
+  nameMatchesAllergy,
+  nameMatchesRestriction,
+} from '../../../shared/utils/allergies';
 import {
   calculateFitnessMetrics,
+  calculateMacroTargets,
   resolveEffectiveGoal,
 } from '../../../shared/utils/fitness-calculator';
 import { PrismaService } from '../../../../prisma/prisma.service';
@@ -113,9 +118,12 @@ export class DietService {
       {
         engineCalories: context.engineCalories,
         engineProtein: context.engineProtein,
+        engineCarbs: context.promptContext.dailyCarbs,
+        engineFats: context.promptContext.dailyFats,
         restrictedFoods: context.promptContext.restrictedFoods,
         allowedFoodNames: context.promptContext.catalogFoods.map((f) => f.name),
         foods: context.promptContext.catalogFoods,
+        onlyPlannedFoods: hasAllergies(context.promptContext.allergies),
         days: context.promptContext.days,
         mealsPerDay: context.promptContext.mealsPerDay,
       },
@@ -272,6 +280,7 @@ export class DietService {
     const filteredCatalog = catalogFoods
       .filter((f) => {
         if (nameMatchesAllergy(f.name, profile.allergies)) return false;
+        if (nameMatchesRestriction(f.name, restricted)) return false;
         if (!f.dietType) return true;
         if (dietType === 'non_vegetarian') return true;
         if (dietType === 'eggetarian') {
@@ -300,10 +309,13 @@ export class DietService {
     }
 
     const mealsPerDay = nutrition?.mealsPerDay ?? 4;
+    const macros = calculateMacroTargets(engineCalories, engineProtein);
     const promptContext: DietPromptContext = {
       fitnessGoal: resolveEffectiveGoal(profile),
       dailyCalories: engineCalories,
       dailyProtein: engineProtein,
+      dailyCarbs: macros.carbs,
+      dailyFats: macros.fats,
       dietType: profile.dietType,
       activityLevel: profile.activityLevel,
       workoutDaysPerWeek: profile.workoutDaysPerWeek,

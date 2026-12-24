@@ -89,53 +89,63 @@ describe('DietResponseValidator', () => {
     ).toThrow(/outside 10%/i);
   });
 
+  it('rejects foods that contain a restricted food', () => {
+    const ctx = {
+      ...baseCtx,
+      restrictedFoods: ['Oats'],
+      allowedFoodNames: ['Oats Cooked'],
+    };
+    const meals = [{ ...valid.meals[0], foodName: 'Oats Cooked' }];
+    expect(() => validator.validate({ ...valid, meals }, ctx)).toThrow(
+      /restricted food/i,
+    );
+  });
+
   describe('real totals', () => {
     const foods = [
-      { name: 'Poha', calories: 180, protein: 4, fats: 5 },
-      { name: 'Dal Rice', calories: 300, protein: 11, fats: 7 },
-      { name: 'Paneer Bhurji', calories: 280, protein: 18, fats: 20 },
+      { name: 'Poha', calories: 266, protein: 4.2, carbs: 48.2, fats: 5.6 },
+      { name: 'Dal Rice', calories: 300, protein: 14, carbs: 48, fats: 5 },
+      { name: 'Paneer Bhurji', calories: 280, protein: 20, carbs: 8, fats: 18 },
     ];
+    const ctx = {
+      ...baseCtx,
+      engineCalories: 1800,
+      engineProtein: 75,
+      engineCarbs: 260,
+      engineFats: 50,
+      foods,
+    };
 
-    it('adjusts portions until the foods add up to the targets', () => {
-      const ctx = {
-        ...baseCtx,
-        engineCalories: 1800,
-        engineProtein: 90,
-        foods,
-      };
-      const result = validator.validate(
+    it('stores the calculated targets and meals that reach them', () => {
+      const meals = [
+        ...valid.meals,
         {
-          ...valid,
-          dailyCalories: 1750,
-          dailyProtein: 88,
-          dailyCarbs: 200,
-          dailyFats: 60,
-          meals: [
-            ...valid.meals,
-            {
-              ...valid.meals[0],
-              mealType: 'dinner',
-              foodName: 'Paneer Bhurji',
-            },
-          ],
+          dayNumber: 1,
+          mealType: 'dinner',
+          foodName: 'Paneer Bhurji',
+          quantity: 1,
         },
-        ctx,
-      );
-      const total = result.meals.reduce(
+      ];
+      const result = validator.validate({ ...valid, meals }, ctx);
+      const calories = result.meals.reduce(
         (sum, m) =>
           sum + m.quantity * foods.find((f) => f.name === m.foodName)!.calories,
         0,
       );
-      expect(Math.abs(total - 1800) / 1800).toBeLessThan(0.1);
-      expect(result.dailyCalories).toBe(1800);
-      expect(result.dailyProtein).toBe(90);
+      expect(Math.abs(calories - 1800) / 1800).toBeLessThan(0.1);
+      expect(result).toMatchObject({
+        dailyCalories: 1800,
+        dailyProtein: 75,
+        dailyCarbs: 260,
+        dailyFats: 50,
+      });
     });
 
     it('rejects a plan whose foods cannot reach the targets', () => {
       expect(() =>
         validator.validate(
           { ...valid, meals: [valid.meals[0]] },
-          { ...baseCtx, foods },
+          { ...ctx, foods: [foods[0]] },
         ),
       ).toThrow(/Day 1 meals add up to/);
     });

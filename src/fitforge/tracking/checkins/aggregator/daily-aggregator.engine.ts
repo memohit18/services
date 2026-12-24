@@ -1,6 +1,9 @@
 import type { DailyCheckin } from '@prisma/client';
+import { countMeals } from '../../../shared/utils/meal-status';
 
 export type MealLogAggInput = {
+  mealPlanItemId: string | null;
+  mealType: string;
   status: string;
   actualCalories: number | null;
   actualProtein: number | null;
@@ -21,6 +24,7 @@ export type ProgressAggInput = {
 
 export type DailyAggregateInput = {
   mealLogs: MealLogAggInput[];
+  plannedMeals: { id: string; mealType: string }[];
   hydrationLogs: HydrationAggInput[];
   workoutSessions: WorkoutSessionAggInput[];
   progressLogs: ProgressAggInput[];
@@ -49,16 +53,12 @@ export type DailyAggregateResult = {
 export function aggregateDailyCheckin(
   input: DailyAggregateInput,
 ): DailyAggregateResult {
-  const mealsCompleted = input.mealLogs.filter(
-    (l) =>
-      l.status === 'completed' ||
-      l.status === 'replaced' ||
-      l.status === 'partial',
-  ).length;
-  const mealsSkipped = input.mealLogs.filter(
-    (l) => l.status === 'skipped',
-  ).length;
+  const { completed: mealsCompleted, skipped: mealsSkipped } = countMeals(
+    input.plannedMeals,
+    input.mealLogs,
+  );
   const mealsAssigned = mealsCompleted + mealsSkipped;
+  const hasMealLogs = input.mealLogs.length > 0;
   const dietCompliance =
     mealsAssigned > 0
       ? Math.round((mealsCompleted / mealsAssigned) * 100)
@@ -97,8 +97,8 @@ export function aggregateDailyCheckin(
     dietPlanId: input.dietPlanId,
     workoutPlanId: input.workoutPlanId,
     weightKg: latestProgress?.weightKg ?? null,
-    caloriesConsumed: mealsAssigned > 0 ? Math.round(caloriesFromMeals) : null,
-    proteinConsumed: mealsAssigned > 0 ? Math.round(proteinFromMeals) : null,
+    caloriesConsumed: hasMealLogs ? Math.round(caloriesFromMeals) : null,
+    proteinConsumed: hasMealLogs ? Math.round(proteinFromMeals) : null,
     waterIntakeMl,
     mealsCompleted,
     mealsSkipped,

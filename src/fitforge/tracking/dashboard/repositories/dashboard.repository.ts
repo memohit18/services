@@ -1,3 +1,5 @@
+import { countMeals } from '../../../shared/utils/meal-status';
+import { findPlannedMeals } from '../../checkins/repositories/planned-meals';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import {
@@ -34,34 +36,8 @@ export class DashboardRepository {
   }
 
   async countAssignedMealsToday(userId: string, day = startOfLocalCalendarDay()) {
-    const plan = await this.prisma.mealPlan.findFirst({
-      where: { userId, status: 'active' },
-      orderBy: { version: 'desc' },
-      include: {
-        items: { select: { id: true, dayNumber: true } },
-      },
-    });
-    if (!plan || plan.items.length === 0) {
-      return 0;
-    }
-
-    const maxDay = plan.items.reduce(
-      (max, item) => Math.max(max, item.dayNumber),
-      7,
-    );
-    let dayNumber: number;
-    if (plan.startDate) {
-      const start = startOfLocalCalendarDay(plan.startDate);
-      const diffDays = Math.floor(
-        (day.getTime() - start.getTime()) / 86_400_000,
-      );
-      dayNumber = ((diffDays % maxDay) + maxDay) % maxDay + 1;
-    } else {
-      const jsDay = day.getUTCDay();
-      dayNumber = jsDay === 0 ? 7 : jsDay;
-    }
-
-    return plan.items.filter((item) => item.dayNumber === dayNumber).length;
+    const planned = await findPlannedMeals(this.prisma, userId, day);
+    return countMeals(planned, []).assigned;
   }
 
   findRecentCheckins(userId: string, days = 60) {

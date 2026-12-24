@@ -120,6 +120,18 @@ export function resolveEffectiveGoal(input: {
   return goal;
 }
 
+const FAT_CALORIE_SHARE = 0.28;
+
+/** Splits the calories left after protein into fat and carbs (grams). */
+export function calculateMacroTargets(calories: number, protein: number) {
+  const fats = Math.round((calories * FAT_CALORIE_SHARE) / 9);
+  const carbs = Math.max(
+    0,
+    Math.round((calories - protein * 4 - fats * 9) / 4),
+  );
+  return { carbs, fats };
+}
+
 export function calculateFitnessMetrics(input: FitnessMetricsInput) {
   const goal = resolveEffectiveGoal(input);
   const bmr = calculateBMR(input);

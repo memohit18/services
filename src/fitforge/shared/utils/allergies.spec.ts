@@ -1,4 +1,4 @@
-import { nameMatchesAllergy } from './allergies';
+import { nameMatchesAllergy, nameMatchesRestriction } from './allergies';
 
 describe('nameMatchesAllergy', () => {
   it.each([
@@ -9,5 +9,14 @@ describe('nameMatchesAllergy', () => {
     ['Rice', null, false],
   ])('%s with "%s" -> %s', (food, allergies, expected) => {
     expect(nameMatchesAllergy(food, allergies)).toBe(expected);
+  });
+});
+
+describe('nameMatchesRestriction', () => {
+  it('blocks foods containing the restricted food as whole words', () => {
+    expect(nameMatchesRestriction('Oats Cooked', ['Oats'])).toBe(true);
+    expect(nameMatchesRestriction('Peanut Butter', ['Peanuts'])).toBe(true);
+    expect(nameMatchesRestriction('Eggplant', ['Egg'])).toBe(false);
+    expect(nameMatchesRestriction('Fish', ['Chicken Breast'])).toBe(false);
   });
 });

@@ -1,4 +1,5 @@
 import {
+  calculateMacroTargets,
   calculateFitnessMetrics,
   resolveEffectiveGoal,
 } from './fitness-calculator';
@@ -32,5 +33,13 @@ describe('calculateFitnessMetrics', () => {
     });
     expect(metrics.dailyCalorieTarget).toBe(metrics.tdee + 250);
     expect(metrics.proteinTarget).toBe(130);
+  });
+});
+
+describe('calculateMacroTargets', () => {
+  it('splits the calories so all macros add up to the target', () => {
+    const { carbs, fats } = calculateMacroTargets(2819, 130);
+    expect({ carbs, fats }).toEqual({ carbs: 377, fats: 88 });
+    expect(Math.abs(130 * 4 + carbs * 4 + fats * 9 - 2819)).toBeLessThan(5);
   });
 });

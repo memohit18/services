@@ -1,216 +1,213 @@
 import type { AiDietMeal } from './diet-response.schema';
+import {
+  canJoinMeal,
+  foodKey,
+  foodRule,
+  MAX_PULSE_SERVINGS_PER_DAY,
+  type FoodRule,
+} from './food-rules';
 
 export type FoodMacros = {
   name: string;
   calories: number;
   protein: number;
+  carbs: number;
   fats: number;
 };
-export type DayTarget = { calories: number; protein: number };
+export type DayTarget = Omit<FoodMacros, 'name'>;
 
-const STEP = 0.5;
-const MAX_SERVINGS = 4;
-/** Keeps one food from filling the day (e.g. at most ~225 g of paneer). */
-const MAX_CALORIES_PER_FOOD = 600;
-const MAX_FOODS_PER_MEAL = 4;
-/** Beyond these shares of the day's calories a menu stops being realistic. */
-const MAX_FOOD_SHARE = 0.3;
-const MAX_FAT_SHARE = 0.38;
-const MAX_MEAL_SHARE: Record<AiDietMeal['mealType'], number> = {
+type MealType = AiDietMeal['mealType'];
+type Food = FoodMacros & { key: string; rule: FoodRule };
+type Item = { mealType: MealType; food: Food; quantity: number };
+
+const MEAL_ORDER: MealType[] = ['breakfast', 'lunch', 'snack', 'dinner'];
+const MAX_FOODS_PER_MEAL = 5;
+const MAX_MEAL_SHARE: Record<MealType, number> = {
   breakfast: 0.35,
   lunch: 0.4,
   snack: 0.25,
   dinner: 0.4,
 };
 
-const keyOf = (name: string) => name.trim().toLowerCase();
+/** About 40% above the 14 g per 1,000 kcal guideline. */
+const maxFibre = (calories: number) => (calories / 1000) * 20;
 
-function maxServings(food: FoodMacros): number {
-  const byCalories = MAX_CALORIES_PER_FOOD / Math.max(1, food.calories);
-  const capped = Math.min(MAX_SERVINGS, Math.floor(byCalories / STEP) * STEP);
-  return Math.max(STEP, capped);
-}
+const usualKey = (mealType: MealType, food: Food) => `${mealType}|${food.key}`;
 
-export function sumMeals(meals: AiDietMeal[], foods: Map<string, FoodMacros>) {
-  let calories = 0;
-  let protein = 0;
-  let fats = 0;
-  for (const meal of meals) {
-    const food = foods.get(keyOf(meal.foodName));
-    if (!food) continue;
-    calories += food.calories * meal.quantity;
-    protein += food.protein * meal.quantity;
-    fats += food.fats * meal.quantity;
+function total(items: Item[]): DayTarget {
+  const sum = { calories: 0, protein: 0, carbs: 0, fats: 0 };
+  for (const { food, quantity } of items) {
+    sum.calories += food.calories * quantity;
+    sum.protein += food.protein * quantity;
+    sum.carbs += food.carbs * quantity;
+    sum.fats += food.fats * quantity;
   }
-  return {
-    calories: Math.round(calories),
-    protein: Math.round(protein),
-    fats: Math.round(fats),
-  };
+  return sum;
 }
-
-const slotKey = (meal: AiDietMeal) =>
-  `${meal.mealType}|${keyOf(meal.foodName)}`;
 
 /** Lower is better: distance from the targets plus how unrealistic the day is. */
-function cost(
-  meals: AiDietMeal[],
-  foods: Map<string, FoodMacros>,
-  target: DayTarget,
-  usual: Set<string>,
-): number {
-  const total = sumMeals(meals, foods);
-  const calorieGap = (total.calories - target.calories) / target.calories;
-  const proteinShort = Math.max(0, 1 - total.protein / target.protein);
-  const proteinOver = Math.max(0, total.protein / target.protein - 1.2);
+function cost(items: Item[], target: DayTarget, usual: Set<string>): number {
+  const sum = total(items);
+  const gap = (key: keyof DayTarget) =>
+    (sum[key] - target[key]) / Math.max(1, target[key]);
+  const protein = gap('protein');
 
+  const perMeal = new Map<MealType, number>();
+  let unusual = 0;
+  let fibre = 0;
+  for (const { mealType, food, quantity } of items) {
+    perMeal.set(
+      mealType,
+      (perMeal.get(mealType) ?? 0) + food.calories * quantity,
+    );
+    fibre += food.rule.fibre * quantity;
+    if (!usual.has(usualKey(mealType, food))) unusual += 1;
+  }
   let lopsided = 0;
-  for (const type of new Set(meals.map((m) => m.mealType))) {
-    const slot = meals.filter((m) => m.mealType === type);
-    const share = sumMeals(slot, foods).calories / target.calories;
-    lopsided += Math.max(0, share - MAX_MEAL_SHARE[type]) ** 2;
+  for (const [mealType, calories] of perMeal) {
+    const share = calories / target.calories;
+    lopsided += Math.max(0, share - MAX_MEAL_SHARE[mealType]) ** 2;
   }
-  const perFood = new Map<string, number>();
-  for (const meal of meals) {
-    const key = keyOf(meal.foodName);
-    const calories = (foods.get(key)?.calories ?? 0) * meal.quantity;
-    perFood.set(key, (perFood.get(key) ?? 0) + calories);
-  }
-  let monotony = 0;
-  for (const calories of perFood.values()) {
-    monotony += Math.max(0, calories / target.calories - MAX_FOOD_SHARE) ** 2;
-  }
-  const fatShare = (total.fats * 9) / target.calories;
-  const unusual = meals.filter((meal) => !usual.has(slotKey(meal))).length;
 
   return (
-    // Reaching the targets matters far more than an even spread.
-    10 * (calorieGap ** 2 + proteinShort ** 2) +
-    0.25 * proteinOver ** 2 +
+    // Calories and protein first, then fat and carbs, then an even spread.
+    10 * gap('calories') ** 2 +
+    20 * Math.min(0, protein) ** 2 +
+    2 * Math.max(0, protein - 0.2) ** 2 +
+    3 * gap('fats') ** 2 +
+    2 * gap('carbs') ** 2 +
+    3 * Math.max(0, fibre / maxFibre(target.calories) - 0.9) ** 2 +
     lopsided +
-    4 * monotony +
-    4 * Math.max(0, fatShare - MAX_FAT_SHARE) ** 2 +
     // Prefer foods the plan already serves at this meal (no rice at snack time).
     0.003 * unusual +
     // Prefer changing a portion over adding another food.
-    0.0002 * meals.length
+    0.0002 * items.length
   );
 }
 
-function mergeDuplicates(meals: AiDietMeal[]): AiDietMeal[] {
-  const merged = new Map<string, AiDietMeal>();
-  for (const meal of meals) {
-    const key = slotKey(meal);
-    const existing = merged.get(key);
-    if (existing) existing.quantity += meal.quantity;
-    else merged.set(key, { ...meal });
+/** Servings of this food that still fit today, ignoring `except`. */
+function room(items: Item[], mealType: MealType, food: Food, except?: Item) {
+  let inMeal = 0;
+  let inDay = 0;
+  let pulses = 0;
+  for (const item of items) {
+    if (item === except) continue;
+    if (item.food.rule.group === 'pulse') pulses += item.quantity;
+    if (item.food.key !== food.key) continue;
+    inDay += item.quantity;
+    if (item.mealType === mealType) inMeal += item.quantity;
   }
-  return [...merged.values()];
+  const { perMeal, perDay, group } = food.rule;
+  return Math.min(
+    perMeal - inMeal,
+    perDay - inDay,
+    group === 'pulse' ? MAX_PULSE_SERVINGS_PER_DAY - pulses : Infinity,
+  );
 }
 
-type Change = (meals: AiDietMeal[]) => AiDietMeal[];
-
-/** Matches by meal and food, so a change still applies after another one. */
-function addHalfServing(item: Omit<AiDietMeal, 'quantity'>): Change {
-  const key = slotKey({ ...item, quantity: STEP });
-  return (meals) =>
-    meals.some((m) => slotKey(m) === key)
-      ? meals.map((m) =>
-          slotKey(m) === key ? { ...m, quantity: m.quantity + STEP } : m,
-        )
-      : [...meals, { ...item, quantity: STEP }];
-}
-
-function increaseOptions(
-  meals: AiDietMeal[],
-  foods: Map<string, FoodMacros>,
-  pool: string[],
-  types: AiDietMeal['mealType'][],
-): Change[] {
-  const options: Change[] = [];
-  for (const meal of meals) {
-    const food = foods.get(keyOf(meal.foodName));
-    if (food && meal.quantity + STEP <= maxServings(food)) {
-      options.push(addHalfServing(meal));
-    }
+/** Merges repeats and brings the model's portions within each food's limits. */
+function withinLimits(items: Item[]): Item[] {
+  const merged: Item[] = [];
+  for (const item of items) {
+    const { step } = item.food.rule;
+    const existing = merged.find(
+      (m) => m.mealType === item.mealType && m.food.key === item.food.key,
+    );
+    const wanted = (existing?.quantity ?? 0) + item.quantity;
+    const allowed = room(merged, item.mealType, item.food, existing);
+    const quantity = Math.min(
+      Math.max(step, Math.round(wanted / step) * step),
+      Math.floor(allowed / step) * step,
+    );
+    if (quantity < step) continue;
+    if (existing) existing.quantity = quantity;
+    else merged.push({ ...item, quantity });
   }
-  for (const mealType of types) {
-    const slot = meals.filter((m) => m.mealType === mealType);
-    if (slot.length >= MAX_FOODS_PER_MEAL) continue;
-    const used = new Set(slot.map((m) => keyOf(m.foodName)));
-    for (const foodName of pool) {
-      if (used.has(keyOf(foodName)) || !foods.has(keyOf(foodName))) continue;
-      options.push(
-        addHalfServing({ dayNumber: meals[0].dayNumber, mealType, foodName }),
-      );
-    }
-  }
-  return options;
-}
-
-/** Drops a food at zero, but never the last food of a meal. */
-function decreaseOptions(meals: AiDietMeal[]): Change[] {
-  return meals
-    .filter(
-      (meal) =>
-        meal.quantity > STEP ||
-        meals.filter((m) => m.mealType === meal.mealType).length > 1,
-    )
-    .map((meal) => {
-      const key = slotKey(meal);
-      return (current) =>
-        current.flatMap((m) => {
-          if (slotKey(m) !== key) return [m];
-          return m.quantity > STEP
-            ? [{ ...m, quantity: m.quantity - STEP }]
-            : [];
-        });
-    });
+  return merged;
 }
 
 /**
  * Models are poor at arithmetic, so portions are settled here: repeatedly take
- * the single change (portion up/down, one more food from `pool`, or a swap) that
- * brings the day closest to its targets, until nothing helps.
+ * the single change (portions up or down, or a food from `pool` added or swapped in)
+ * that brings the day closest to its targets, until nothing helps.
  */
-export function balanceDay(
-  meals: AiDietMeal[],
-  foods: Map<string, FoodMacros>,
-  pool: string[],
+function balanceDay(
+  start: Item[],
+  pool: Food[],
   target: DayTarget,
-  usual: Set<string> = new Set(meals.map(slotKey)),
-): AiDietMeal[] {
-  let current = mergeDuplicates(meals).map((meal) => {
-    const food = foods.get(keyOf(meal.foodName));
-    if (!food) return meal;
-    const rounded = Math.round(meal.quantity / STEP) * STEP;
-    return {
-      ...meal,
-      quantity: Math.min(maxServings(food), Math.max(STEP, rounded)),
-    };
-  });
-  let best = cost(current, foods, target, usual);
-  const types = [...new Set(current.map((m) => m.mealType))];
+  usual: Set<string>,
+): Item[] {
+  let current = withinLimits(start);
+  const mealTypes = [...new Set(current.map((item) => item.mealType))];
+  let best = cost(current, target, usual);
 
-  for (let step = 0; step < 200; step++) {
-    let next: AiDietMeal[] | null = null;
-    const consider = (candidate: AiDietMeal[]) => {
-      const value = cost(candidate, foods, target, usual);
+  for (let round = 0; round < 200; round++) {
+    let next: Item[] | null = null;
+    const consider = (candidate: Item[]) => {
+      const value = cost(candidate, target, usual);
       if (value < best - 1e-9) {
         best = value;
         next = candidate;
       }
     };
+    const increaseAny = (items: Item[]) =>
+      items.forEach((item, index) => {
+        const { step } = item.food.rule;
+        if (room(items, item.mealType, item.food) < step) return;
+        const copy = [...items];
+        copy[index] = { ...item, quantity: item.quantity + step };
+        consider(copy);
+      });
 
-    const increases = increaseOptions(current, foods, pool, types);
-    const decreases = decreaseOptions(current);
-    increases.forEach((increase) => consider(increase(current)));
-    decreases.forEach((decrease) => {
-      const reduced = decrease(current);
+    increaseAny(current);
+    current.forEach((item, index) => {
+      const { step } = item.food.rule;
+      const lastInMeal =
+        current.filter((other) => other.mealType === item.mealType).length ===
+        1;
+      if (item.quantity <= step && lastInMeal) return;
+      const reduced = [...current];
+      if (item.quantity > step) {
+        reduced[index] = { ...item, quantity: item.quantity - step };
+      } else {
+        reduced.splice(index, 1);
+      }
       consider(reduced);
-      // Swaps: trade half a serving of one food for half of another.
-      increases.forEach((increase) => consider(increase(reduced)));
+      increaseAny(reduced);
     });
+    const fits = (items: Item[], mealType: MealType, food: Food) => {
+      const meal = items.filter((item) => item.mealType === mealType);
+      return (
+        meal.length < MAX_FOODS_PER_MEAL &&
+        !meal.some((item) => item.food.key === food.key) &&
+        canJoinMeal(
+          food.rule,
+          mealType,
+          meal.map((item) => item.food.rule),
+        ) &&
+        room(items, mealType, food) >= food.rule.step
+      );
+    };
+    for (const food of pool) {
+      const { step } = food.rule;
+      for (const mealType of mealTypes) {
+        if (!fits(current, mealType, food)) continue;
+        consider([...current, { mealType, food, quantity: step }]);
+      }
+      // Replace a whole food with a similar amount of energy from this one.
+      current.forEach((item, index) => {
+        const { mealType } = item;
+        const others = current.filter((_, i) => i !== index);
+        if (!fits(others, mealType, food)) return;
+        const wanted =
+          (item.quantity * item.food.calories) / Math.max(1, food.calories);
+        const quantity = Math.min(
+          Math.max(step, Math.round(wanted / step) * step),
+          Math.floor(room(others, mealType, food) / step) * step,
+        );
+        consider([...others, { mealType, food, quantity }]);
+      });
+    }
 
     if (!next) break;
     current = next;
@@ -218,28 +215,143 @@ export function balanceDay(
   return current;
 }
 
-/** Balances every day, adding only foods the plan itself already uses. */
+const menuOf = (items: Item[]) =>
+  items
+    .map((item) => usualKey(item.mealType, item.food))
+    .sort()
+    .join(',');
+
+/** Swaps one food for the least used similar one (another dal, another fruit). */
+function swapSimilar(
+  items: Item[],
+  index: number,
+  choices: Food[],
+  used: Map<string, number>,
+): Item[] {
+  const { food, mealType } = items[index];
+  if (!food.rule.group) return items;
+  const uses = (option: Food) => used.get(option.key) ?? 0;
+  const [option] = choices
+    .filter(
+      (other) =>
+        other.rule.group === food.rule.group &&
+        !items.some((i) => i.mealType === mealType && i.food.key === other.key),
+    )
+    .sort((a, b) => uses(a) - uses(b));
+  if (!option) return items;
+  return items.map((item, i) =>
+    i === index ? { ...item, food: option, quantity: 1 } : item,
+  );
+}
+
+function meetsTargets(items: Item[], target: DayTarget): boolean {
+  const sum = total(items);
+  return (
+    Math.abs(sum.calories / target.calories - 1) <= 0.05 &&
+    sum.protein >= target.protein * 0.95 &&
+    Math.abs(sum.carbs / target.carbs - 1) <= 0.1 &&
+    Math.abs(sum.fats / target.fats - 1) <= 0.1
+  );
+}
+
+/**
+ * Balances every day and replaces repeated menus with similar foods.
+ *
+ * `onlyPlannedFoods` stops foods the model did not choose from being added.
+ * Use it when the user has allergies: names do not reveal every ingredient
+ * (paneer contains lactose), so the model may have left a food out on purpose.
+ */
 export function balancePlan(
   meals: AiDietMeal[],
   catalog: FoodMacros[],
   target: DayTarget,
+  options: { onlyPlannedFoods?: boolean } = {},
 ) {
-  const foods = new Map(catalog.map((food) => [keyOf(food.name), food]));
-  const pool = [
-    ...new Set(meals.map((m) => foods.get(keyOf(m.foodName))?.name)),
-  ].filter((name): name is string => Boolean(name));
-  const usual = new Set(meals.map(slotKey));
-  const dayNumbers = [...new Set(meals.map((m) => m.dayNumber))].sort(
+  const foods = new Map<string, Food>(
+    catalog.map((food) => {
+      const key = foodKey(food.name);
+      return [key, { ...food, key, rule: foodRule(food) }];
+    }),
+  );
+  const planned = meals.flatMap((meal) => {
+    const food = foods.get(foodKey(meal.foodName));
+    return food ? [{ ...meal, food }] : [];
+  });
+  const pool = [...new Set(planned.map((item) => item.food))];
+  const allowed = options.onlyPlannedFoods ? pool : [...foods.values()];
+  const usual = new Set(
+    planned.map((item) => usualKey(item.mealType, item.food)),
+  );
+  const balance = (day: Item[], without?: Food) => {
+    const usable = (food: Food) => food !== without;
+    const items = balanceDay(day, pool.filter(usable), target, usual);
+    return meetsTargets(items, target)
+      ? items
+      : balanceDay(items, allowed.filter(usable), target, usual);
+  };
+
+  const used = new Map<string, number>();
+  const startMenus = new Set<string>();
+  const menus = new Set<string>();
+  const dayNumbers = [...new Set(meals.map((meal) => meal.dayNumber))].sort(
     (a, b) => a - b,
   );
+
   return dayNumbers.map((dayNumber) => {
-    const balanced = balanceDay(
-      meals.filter((m) => m.dayNumber === dayNumber),
-      foods,
-      pool,
-      target,
-      usual,
-    );
-    return { dayNumber, meals: balanced, total: sumMeals(balanced, foods) };
+    let start: Item[] = planned
+      .filter((item) => item.dayNumber === dayNumber)
+      .map(({ mealType, food, quantity }) => ({ mealType, food, quantity }));
+    if (startMenus.has(menuOf(start))) {
+      start.forEach((_, i) => {
+        start = swapSimilar(start, i, allowed, used);
+      });
+    }
+    startMenus.add(menuOf(start));
+
+    let items = balance(start);
+    if (menus.has(menuOf(items))) {
+      // Balancing led back to an earlier menu, so rebalance without one food.
+      for (const { food } of items) {
+        const index = start.findIndex((item) => item.food === food);
+        const others = allowed.filter((other) => other !== food);
+        const varied = balance(
+          (index < 0 ? start : swapSimilar(start, index, others, used)).filter(
+            (item) => item.food !== food,
+          ),
+          food,
+        );
+        if (menus.has(menuOf(varied)) || !meetsTargets(varied, target))
+          continue;
+        items = varied;
+        break;
+      }
+    }
+    menus.add(menuOf(items));
+    for (const { food } of items) {
+      used.set(food.key, (used.get(food.key) ?? 0) + 1);
+    }
+
+    const sum = total(items);
+    return {
+      dayNumber,
+      meals: MEAL_ORDER.flatMap((type) =>
+        items
+          .filter((item) => item.mealType === type)
+          .map(
+            ({ mealType, food, quantity }): AiDietMeal => ({
+              dayNumber,
+              mealType,
+              foodName: food.name,
+              quantity,
+            }),
+          ),
+      ),
+      total: {
+        calories: Math.round(sum.calories),
+        protein: Math.round(sum.protein),
+        carbs: Math.round(sum.carbs),
+        fats: Math.round(sum.fats),
+      },
+    };
   });
 }

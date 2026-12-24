@@ -1,0 +1,119 @@
+export type FoodGroup =
+  | 'grain'
+  | 'breakfast'
+  | 'pulse'
+  | 'protein'
+  | 'dairy'
+  | 'fruit'
+  | 'nut'
+  | 'starch'
+  | 'sabzi';
+
+export type FoodRule = {
+  group?: FoodGroup;
+  /** Smallest change in servings: 1 for eggs, roti and fruit. */
+  step: number;
+  perMeal: number;
+  perDay: number;
+  /** Grams per serving (USDA); the catalog has no fibre column. */
+  fibre: number;
+};
+
+const rule = (
+  group: FoodGroup | undefined,
+  step: number,
+  perMeal: number,
+  perDay: number,
+  fibre = 0,
+): FoodRule => ({ group, step, perMeal, perDay, fibre });
+
+/** Limits are in catalog servings, e.g. paneer 1.5 = 150 g, milk 2 = 500 ml. */
+const RULES: Record<string, FoodRule> = {
+  rice: rule('grain', 0.5, 3, 5, 0.4),
+  roti: rule('grain', 1, 4, 7, 2),
+  'whole wheat bread': rule('breakfast', 1, 2, 2, 3.4),
+  poha: rule('breakfast', 0.5, 2, 2, 0.1),
+  upma: rule('breakfast', 0.5, 2, 2, 2),
+  idli: rule('breakfast', 1, 3, 3, 1.5),
+  'besan chilla': rule('breakfast', 1, 2, 2, 4.3),
+  oats: rule('breakfast', 0.5, 1, 1, 10),
+  'masoor dal': rule('pulse', 0.5, 1.5, 2, 11.9),
+  'moong dal': rule('pulse', 0.5, 1.5, 2, 11.4),
+  'toor dal': rule('pulse', 0.5, 1.5, 2, 10),
+  chana: rule('pulse', 0.5, 1.5, 1.5, 11.4),
+  rajma: rule('pulse', 0.5, 1.5, 1.5, 11.1),
+  'soya chunks': rule('pulse', 0.5, 1.5, 1.5, 5.3),
+  'chicken breast': rule('protein', 0.5, 2, 2.5),
+  fish: rule('protein', 0.5, 2, 2),
+  paneer: rule('protein', 0.5, 1, 1.5),
+  egg: rule(undefined, 1, 3, 4),
+  milk: rule('dairy', 0.5, 1.5, 2),
+  curd: rule('dairy', 0.5, 2, 3),
+  chaas: rule('dairy', 1, 1, 2),
+  banana: rule('fruit', 1, 2, 3, 3.1),
+  apple: rule('fruit', 1, 1, 2, 4.4),
+  guava: rule('fruit', 1, 2, 2, 5.4),
+  peanuts: rule('nut', 0.5, 1, 1.5, 2.5),
+  'peanut butter': rule('nut', 1, 2, 2, 0.8),
+  almonds: rule('nut', 1, 1, 2, 1.6),
+  ghee: rule(undefined, 1, 1, 2),
+  potato: rule('starch', 0.5, 2, 2, 2.7),
+  'sweet potato': rule('starch', 0.5, 2, 2, 3.8),
+  'palak sabzi': rule('sabzi', 0.5, 2, 2, 2.4),
+  'gobhi sabzi': rule('sabzi', 0.5, 2, 2, 2.3),
+  'bhindi sabzi': rule('sabzi', 0.5, 2, 2, 2.5),
+  salad: rule(undefined, 1, 1, 2, 0.5),
+};
+
+/** Dal, chana, rajma and soya share one daily limit. */
+export const MAX_PULSE_SERVINGS_PER_DAY = 2;
+
+/** Meals where a food may be added. Groups not listed fit any meal. */
+const GROUP_MEALS: Partial<Record<FoodGroup, string[]>> = {
+  grain: ['lunch', 'dinner'],
+  breakfast: ['breakfast'],
+  pulse: ['lunch', 'dinner'],
+  sabzi: ['lunch', 'dinner'],
+  protein: ['lunch', 'dinner'],
+  fruit: ['breakfast', 'snack'],
+  nut: ['breakfast', 'snack'],
+};
+/** Only one of these per meal: not two dals or poha with upma. */
+const ONE_PER_MEAL: FoodGroup[] = ['breakfast', 'pulse', 'sabzi', 'protein'];
+
+export function canJoinMeal(
+  rule: FoodRule,
+  mealType: string,
+  others: FoodRule[],
+): boolean {
+  const { group } = rule;
+  if (!group) return true;
+  if (GROUP_MEALS[group] && !GROUP_MEALS[group].includes(mealType))
+    return false;
+  return (
+    !ONE_PER_MEAL.includes(group) ||
+    !others.some((other) => other.group === group)
+  );
+}
+
+export const foodKey = (name: string) => name.trim().toLowerCase();
+
+/** Foods without their own rule are limited by calories. */
+export function foodRule(food: { name: string; calories: number }): FoodRule {
+  const known = RULES[foodKey(food.name)];
+  if (known) return known;
+  const within = (calories: number, max: number) =>
+    Math.max(
+      0.5,
+      Math.min(
+        max,
+        Math.floor((calories / Math.max(1, food.calories)) * 2) / 2,
+      ),
+    );
+  return {
+    step: 0.5,
+    perMeal: within(600, 4),
+    perDay: within(850, 6),
+    fibre: 0,
+  };
+}
