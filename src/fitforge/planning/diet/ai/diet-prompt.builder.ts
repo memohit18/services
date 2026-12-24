@@ -106,7 +106,7 @@ Rules:
 - Use one entry per food, repeating dayNumber and mealType.
 - The foods of each day must really add up to about ${ctx.dailyCalories} kcal, at least ${ctx.dailyProtein} g protein, ${ctx.dailyCarbs} g carbs and ${ctx.dailyFats} g fat. Calculate this from the catalog values.
 - Every day must have a different menu. Rotate breakfasts, pulses, vegetables, proteins and fruits across the week.
-- In a week, use the same chicken, fish, paneer or dal on at most 4 days and the same breakfast dish on at most 2.
+- In a week, use the same chicken, fish, paneer or dal on at most 4 days and the same breakfast dish on at most 2. Use curd, chaas, milk and each nut on at most 4 days, and peanut butter on at most 3.
 - No meal may exceed a third of the day's calories. Breakfast has only one of roti, bread, poha, upma, idli, chilla or oats.
 - No dal, chana, rajma, soya, chicken or fish at breakfast, and peanut butter only with bread or as a snack. Give at least 1 serving of sabzi.
 - Prefer favorites and available foods.

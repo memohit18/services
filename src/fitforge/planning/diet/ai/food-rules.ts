@@ -77,6 +77,9 @@ const MAX_DAYS_PER_WEEK: Partial<Record<FoodGroup, number>> = {
   breakfast: 2,
   protein: 4,
   pulse: 4,
+  dairy: 4,
+  nut: 4,
+  spread: 3,
   fruit: 5,
   sabzi: 5,
 };

@@ -228,4 +228,28 @@ describe('balancePlan', () => {
       expect(dinner.length).toBeGreaterThanOrEqual(3);
     }
   });
+
+  it('does not serve the same curd and nuts every day', () => {
+    const catalog = [
+      ...CATALOG,
+      food('Chaas', 80, 6.6, 9.6, 2.1),
+      food('Almonds', 88, 3.2, 3, 7.7),
+      food('Peanut Butter', 96, 3.6, 3.6, 8.2),
+    ];
+    const same = WEEK.flatMap((meal) => {
+      if (meal.foodName === 'Banana') {
+        return [meal, { ...meal, foodName: 'Peanut Butter' }];
+      }
+      return meal.foodName === 'Rice'
+        ? [meal, { ...meal, foodName: 'Curd', quantity: 1 }]
+        : [meal];
+    });
+    const days = balancePlan(same, catalog, TARGET);
+    for (const name of ['Curd', 'Chaas', 'Milk', 'Peanut Butter']) {
+      const count = days.filter(({ meals }) =>
+        meals.some((meal) => meal.foodName === name),
+      ).length;
+      expect(count).toBeLessThanOrEqual(5);
+    }
+  });
 });
