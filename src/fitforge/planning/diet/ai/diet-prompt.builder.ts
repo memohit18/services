@@ -78,7 +78,13 @@ Return exactly this JSON shape:
     {
       "dayNumber": 1,
       "mealType": "breakfast",
-      "foodName": "Poha",
+      "foodName": "<catalog food>",
+      "quantity": 2
+    },
+    {
+      "dayNumber": 1,
+      "mealType": "breakfast",
+      "foodName": "<another catalog food>",
       "quantity": 1
     }
   ]
@@ -90,9 +96,12 @@ Rules:
 - Split remaining calories between carbs (4 kcal/g) and fats (9 kcal/g).
 - meals must cover days 1..${ctx.days}.
 - Each day must include mealType values appropriate for ${ctx.mealsPerDay} meals/day from: breakfast, lunch, snack, dinner.
+- Build each meal from 2-4 foods that go together (a protein with a carb, for example). Use one entry per food, repeating dayNumber and mealType.
+- The foods of each day must really add up to about ${ctx.dailyCalories} kcal and at least ${ctx.dailyProtein} g protein. Calculate this from the catalog values.
+- Vary the combinations between days as far as the catalog allows.
 - Prefer favorites and available foods.
 - Never include restricted foods or foods containing the user's allergies.
 - foodName MUST match the catalog exactly (case-insensitive match is ok).
 - quantity is servings relative to the catalog portion shown in brackets (e.g. Milk portion 240 ml → quantity 1 means 240 ml; quantity 1.5 means 360 ml).
-- Prefer realistic portions (typically quantity between 0.5 and 2).`;
+- Use quantities from 0.5 to 4 in steps of 0.5.`;
 }

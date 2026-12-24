@@ -3,13 +3,21 @@ import {
   AiDietResponseSchema,
   type AiDietResponse,
 } from './diet-response.schema';
+import { balancePlan, type FoodMacros } from './meal-balancer';
 
 export type DietValidationContext = {
   engineCalories: number;
   engineProtein: number;
   restrictedFoods: string[];
   allowedFoodNames: string[];
+  /** With macros supplied, each day's meals must add up to the targets. */
+  foods?: FoodMacros[];
+  days?: number;
+  mealsPerDay?: number;
 };
+
+const CALORIE_TOLERANCE = 0.1;
+const MIN_PROTEIN_SHARE = 0.9;
 
 @Injectable()
 export class DietResponseValidator {
@@ -24,9 +32,55 @@ export class DietResponseValidator {
     }
 
     const data = parsed.data;
-    this.assertMacros(data, ctx);
+    // Claimed totals only matter when the real ones cannot be calculated.
+    if (!ctx.foods) this.assertMacros(data, ctx);
     this.assertFoods(data, ctx);
-    return data;
+    this.assertDays(data, ctx);
+    return ctx.foods ? this.fitToTargets(data, ctx, ctx.foods) : data;
+  }
+
+  private assertDays(data: AiDietResponse, ctx: DietValidationContext) {
+    for (let day = 1; day <= (ctx.days ?? 0); day++) {
+      const slots = new Set(
+        data.meals.filter((m) => m.dayNumber === day).map((m) => m.mealType),
+      ).size;
+      const expected = Math.min(4, ctx.mealsPerDay ?? 1);
+      if (slots < expected) {
+        throw new BadRequestException(
+          `Day ${day} has ${slots} of ${expected} meals`,
+        );
+      }
+    }
+  }
+
+  /** The model's claimed totals are not trusted; the foods themselves are. */
+  private fitToTargets(
+    data: AiDietResponse,
+    ctx: DietValidationContext,
+    foods: FoodMacros[],
+  ): AiDietResponse {
+    const target = {
+      calories: ctx.engineCalories,
+      protein: ctx.engineProtein,
+    };
+    const days = balancePlan(data.meals, foods, target);
+    for (const { dayNumber, total } of days) {
+      const gap = Math.abs(total.calories - target.calories) / target.calories;
+      if (
+        gap > CALORIE_TOLERANCE ||
+        total.protein < target.protein * MIN_PROTEIN_SHARE
+      ) {
+        throw new BadRequestException(
+          `Day ${dayNumber} meals add up to ${total.calories} kcal and ${total.protein} g protein; the target is ${target.calories} kcal and ${target.protein} g. Use more varied foods`,
+        );
+      }
+    }
+    return {
+      ...data,
+      dailyCalories: Math.round(target.calories),
+      dailyProtein: target.protein,
+      meals: days.flatMap((day) => day.meals),
+    };
   }
 
   private assertMacros(data: AiDietResponse, ctx: DietValidationContext) {

@@ -115,6 +115,9 @@ export class DietService {
         engineProtein: context.engineProtein,
         restrictedFoods: context.promptContext.restrictedFoods,
         allowedFoodNames: context.promptContext.catalogFoods.map((f) => f.name),
+        foods: context.promptContext.catalogFoods,
+        days: context.promptContext.days,
+        mealsPerDay: context.promptContext.mealsPerDay,
       },
     );
 

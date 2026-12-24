@@ -1,4 +1,9 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
 import { GeminiService } from '../../../ai/gemini/gemini.service';
 import {
   DIET_AI_PROVIDER,
@@ -40,10 +45,11 @@ export class DietAiGateway {
     validationCtx: DietValidationContext,
   ): Promise<DietAiGatewayResult> {
     let lastError: unknown;
+    let attemptPrompt = prompt;
 
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
-        const raw = await this.provider.generateDiet(prompt);
+        const raw = await this.provider.generateDiet(attemptPrompt);
         const response = this.validator.validate(raw, validationCtx);
         return {
           response,
@@ -56,6 +62,9 @@ export class DietAiGateway {
         };
       } catch (error) {
         lastError = error;
+        if (error instanceof BadRequestException) {
+          attemptPrompt = `${prompt}\n\nYour previous answer was rejected: ${error.message}. Correct this and return the complete JSON.`;
+        }
         this.logger.warn(
           `Diet AI attempt ${attempt} failed: ${
             error instanceof Error ? error.message : String(error)

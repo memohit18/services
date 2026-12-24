@@ -51,6 +51,9 @@ describe('DietAiGateway', () => {
     expect(result.response.goal).toBe('Fat Loss');
     expect(result.metadata.attempts).toBe(2);
     expect(provider.generateDiet).toHaveBeenCalledTimes(2);
+    expect(provider.generateDiet).toHaveBeenLastCalledWith(
+      expect.stringMatching(/^prompt[\s\S]*previous answer was rejected/),
+    );
   });
 
   it('does not call provider more than twice', async () => {

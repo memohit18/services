@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const DIET_AI_PROMPT_VERSION = 1;
+export const DIET_AI_PROMPT_VERSION = 2;
 
 export const AiDietMealSchema = z.object({
   dayNumber: z.number().int().min(1).max(31),
