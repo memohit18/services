@@ -41,6 +41,26 @@ jobs:
                   type: mrkdwn
                   text: ":rocket: *services* deploy started\n*By:* ${{ github.actor }}\n*Commit:* `${{ github.sha }}`\n*Mode:* `${{ inputs.restart || 'auto' }}`\n*Run:* <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View Actions>"
 
+      # GitHub sometimes can't reach the server for a moment. Retrying here, before
+      # the deploy, means the build and restarts never run twice.
+      - name: Wait for the server to answer
+        env:
+          SSH_HOST: ${{ secrets.VPS_HOST }}
+          SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: |
+          ATTEMPTS=6
+          for attempt in $(seq 1 "$ATTEMPTS"); do
+            # Connected only counts once the SSH server sends its greeting.
+            if timeout 15 bash -c 'exec 3<>"/dev/tcp/$SSH_HOST/${SSH_PORT:-22}" && read -r greeting <&3 && [[ "$greeting" == SSH-* ]]' 2>/dev/null; then
+              echo "Server answered on attempt $attempt."
+              exit 0
+            fi
+            echo "No answer on attempt $attempt of $ATTEMPTS."
+            if [ "$attempt" -lt "$ATTEMPTS" ]; then sleep 10; fi
+          done
+          echo "::error::Could not connect to the server after $ATTEMPTS attempts. Nothing was deployed."
+          exit 1
+
       - name: Deploy over SSH
         uses: appleboy/ssh-action@v1.2.0
         env:
