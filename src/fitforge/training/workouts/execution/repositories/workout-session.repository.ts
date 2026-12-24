@@ -33,7 +33,12 @@ export class WorkoutSessionRepository {
 
   findActive(userId: string) {
     return this.prisma.workoutSessionLog.findFirst({
-      where: { userId, status: { in: [...ACTIVE_STATUSES] } },
+      // A session finished early also stays "partial"; completedAt tells them apart.
+      where: {
+        userId,
+        status: { in: [...ACTIVE_STATUSES] },
+        completedAt: null,
+      },
       orderBy: { createdAt: 'desc' },
       include: {
         workoutPlanDay: {

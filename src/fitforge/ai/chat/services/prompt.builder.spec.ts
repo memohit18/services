@@ -12,6 +12,7 @@ describe('PromptBuilder', () => {
     nutritionPreference: null,
     activeDiet: null,
     activeWorkout: null,
+    plannedMeals: [],
     todayMeals: [
       {
         mealType: 'lunch',
@@ -78,5 +79,29 @@ describe('PromptBuilder', () => {
     expect(prompt).toContain('Current: 2 day(s)');
     expect(prompt).toContain('Overall score: 42%');
     expect(prompt).toContain('Remaining today: 2200 kcal');
+  });
+
+  it('names allergies, restricted foods and planned meals', () => {
+    const prompt = builder.build(
+      {
+        ...baseCtx(),
+        profile: { allergies: 'Peanuts' } as CoachContext['profile'],
+        foodPreferences: [
+          { preferenceType: 'restricted', food: { name: 'Mushroom' } },
+          { preferenceType: 'favorite', food: { name: 'Paneer' } },
+        ] as CoachContext['foodPreferences'],
+        plannedMeals: [
+          { mealType: 'dinner', foodName: 'Dal', calories: 300, protein: 18 },
+        ],
+      },
+      [],
+      'What is for dinner?',
+    );
+    expect(prompt).toContain('Allergies (never suggest these): Peanuts');
+    expect(prompt).toContain(
+      'Restricted foods (never suggest these): Mushroom',
+    );
+    expect(prompt).not.toContain('Paneer');
+    expect(prompt).toContain('- dinner: Dal 300 kcal / 18g P');
   });
 });

@@ -67,12 +67,14 @@ export class ConversationRepository {
     ]);
   }
 
-  getContextMessages(sessionId: string, limit = 50) {
-    return this.prisma.aiMessage.findMany({
+  /** The most recent messages, oldest first. */
+  async getContextMessages(sessionId: string, limit = 50) {
+    const latest = await this.prisma.aiMessage.findMany({
       where: { sessionId },
-      orderBy: { createdAt: 'asc' },
+      orderBy: { createdAt: 'desc' },
       take: limit,
     });
+    return latest.reverse();
   }
 
   /**

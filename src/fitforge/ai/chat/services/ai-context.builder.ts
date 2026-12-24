@@ -12,6 +12,7 @@ import type {
   WorkoutPlan,
 } from '@prisma/client';
 import { PrismaService } from '../../../../prisma/prisma.service';
+import { resolveDayNumber } from '../../../planning/meal-plans/services/meal-tracking.service';
 import { startOfLocalCalendarDay } from '../../../tracking/checkins/aggregator/daily-aggregator.engine';
 import {
   computeStreak,
@@ -58,6 +59,8 @@ export type TodayMealSnapshot = {
   protein: number;
 };
 
+export type PlannedMealSnapshot = Omit<TodayMealSnapshot, 'status'>;
+
 export type WorkoutProgressSnapshot = {
   sessionId: string | null;
   status: string | null;
@@ -77,6 +80,8 @@ export type CoachContext = {
   nutritionPreference: UserNutritionPreference | null;
   activeDiet: DietPlan | null;
   activeWorkout: WorkoutPlanWithDays | null;
+  /** Everything in today's meal plan, logged or not */
+  plannedMeals: PlannedMealSnapshot[];
   todayMeals: TodayMealSnapshot[];
   todayWaterMl: number;
   workoutProgress: WorkoutProgressSnapshot;
@@ -84,7 +89,7 @@ export type CoachContext = {
   recentProgress: ProgressLog[];
   latestCheckin: DailyCheckin | null;
   recentCheckins: DailyCheckin[];
-  foodPreferences: UserFoodPreference[];
+  foodPreferences: Array<UserFoodPreference & { food: { name: string } }>;
   /** Overall Phase 8.2 score (0–100) */
   compliancePercent: number | null;
   dayScore: DayScoreResult | null;
@@ -123,6 +128,7 @@ export class AIContextBuilder {
       todayMealLogs,
       hydrationSum,
       workoutProgress,
+      mealPlan,
     ] = await Promise.all([
       this.prisma.user.findUnique({
         where: { id: userId },
@@ -160,7 +166,10 @@ export class AIContextBuilder {
         orderBy: { checkInDate: 'desc' },
         take: 60,
       }),
-      this.prisma.userFoodPreference.findMany({ where: { userId } }),
+      this.prisma.userFoodPreference.findMany({
+        where: { userId },
+        include: { food: { select: { name: true } } },
+      }),
       this.prisma.mealLog.findMany({
         where: {
           userId,
@@ -177,7 +186,22 @@ export class AIContextBuilder {
       }),
       this.sumHydration(userId, dayStart, dayEnd),
       this.buildWorkoutProgress(userId, dayStart, dayEnd),
+      this.prisma.mealPlan.findFirst({
+        where: { userId, status: 'active' },
+        orderBy: { version: 'desc' },
+        include: { items: { include: { food: { select: { name: true } } } } },
+      }),
     ]);
+
+    const planDay = mealPlan ? resolveDayNumber(mealPlan, dayStart) : null;
+    const plannedMeals: PlannedMealSnapshot[] = (mealPlan?.items ?? [])
+      .filter((item) => item.dayNumber === planDay)
+      .map((item) => ({
+        mealType: item.mealType,
+        foodName: item.food.name,
+        calories: item.calories,
+        protein: item.protein,
+      }));
 
     const todayMeals: TodayMealSnapshot[] = todayMealLogs.map((log) => ({
       mealType: log.mealPlanItem?.mealType ?? 'unknown',
@@ -208,6 +232,7 @@ export class AIContextBuilder {
     const mealsAssigned = Math.max(
       mealsCompleted + mealsSkipped,
       todayMeals.length,
+      plannedMeals.length,
     );
 
     const dayScore = computeDayScore({
@@ -267,6 +292,7 @@ export class AIContextBuilder {
       nutritionPreference,
       activeDiet,
       activeWorkout: activeWorkout as WorkoutPlanWithDays | null,
+      plannedMeals,
       todayMeals,
       todayWaterMl: hydrationSum,
       workoutProgress,

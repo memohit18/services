@@ -82,6 +82,8 @@ export class ConversationService {
     const priorCount = await this.repository.countMessages(sessionId);
     const contextVersion = this.contextBuilder.getContextVersion();
 
+    // Read first: the new message has its own place in the prompt.
+    const history = await this.repository.getContextMessages(sessionId);
     const userMessage = await this.repository.createMessage({
       sessionId,
       role: 'user',
@@ -89,7 +91,6 @@ export class ConversationService {
       contextVersion,
     });
 
-    const history = await this.repository.getContextMessages(sessionId);
     const ctx = await this.contextBuilder.build(userId);
     const prompt = this.promptBuilder.build(ctx, history, dto.content);
     const rawReply = await this.gemini.generate(prompt);

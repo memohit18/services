@@ -22,7 +22,7 @@ function startOfUtcDay(date: Date | string = new Date()) {
   return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
 }
 
-function resolveDayNumber(
+export function resolveDayNumber(
   mealPlan: { startDate: Date | string | null; items: { dayNumber: number }[] },
   date: Date,
 ) {

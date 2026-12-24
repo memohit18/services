@@ -49,13 +49,16 @@ ${
 }
 
 Food Preferences:
-Allergies flagged: ${ctx.foodPreferences.filter((p) => p.preferenceType === 'allergy').length}
-Restricted foods: ${ctx.foodPreferences.filter((p) => p.preferenceType === 'restricted').length}
+Allergies (never suggest these): ${ctx.profile?.allergies?.trim() || 'none on file'}
+Restricted foods (never suggest these): ${this.formatFoods(ctx, 'restricted')}
 
 Current Diet Targets:
 ${this.formatDietSummary(ctx.activeDiet)}
 
-Today's Meals:
+Today's Meal Plan:
+${this.formatPlannedMeals(ctx)}
+
+Today's Logged Meals:
 ${this.formatTodayMeals(ctx)}
 
 Today's Hydration: ${ctx.todayWaterMl} ml (target ${ctx.dayScore?.waterTargetMl ?? 4000} ml)
@@ -91,6 +94,7 @@ Instructions:
 - Be concise and actionable.
 - Reference today's meals, water, compliance, streak, and workout progress when relevant.
 - If the user skipped a meal, suggest a recovery meal/snack within remaining calories and protein.
+- Base meal advice on today's meal plan; when you suggest something else, say which planned meal it replaces.
 - Suggest meal swaps matching their diet type when they dislike a food.
 - Do not invent medical diagnoses.
 - Do not claim access to data beyond this context.
@@ -113,6 +117,13 @@ Instructions:
     return messages
       .map((m) => `${m.role === 'user' ? 'User' : 'AI'}: ${m.content}`)
       .join('\n');
+  }
+
+  private formatFoods(ctx: CoachContext, type: string): string {
+    const names = ctx.foodPreferences
+      .filter((p) => p.preferenceType === type)
+      .map((p) => p.food.name);
+    return names.length > 0 ? names.join(', ') : 'none';
   }
 
   private formatDietSummary(diet: DietPlan | null): string {
@@ -156,6 +167,18 @@ Instructions:
       `Sets logged: ${progress.setsLogged}`,
       `Completed today: ${progress.workoutCompletedToday ? 'yes' : 'no'}`,
     ].join('\n');
+  }
+
+  private formatPlannedMeals(ctx: CoachContext): string {
+    if (ctx.plannedMeals.length === 0) {
+      return 'No meal plan for today.';
+    }
+    return ctx.plannedMeals
+      .map(
+        (m) =>
+          `- ${m.mealType}: ${m.foodName} ${m.calories} kcal / ${m.protein}g P`,
+      )
+      .join('\n');
   }
 
   private formatTodayMeals(ctx: CoachContext): string {

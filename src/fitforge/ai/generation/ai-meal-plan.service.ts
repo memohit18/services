@@ -92,7 +92,13 @@ export class AiMealPlanService {
           fitnessGoal: dietPlan.goal ?? profile?.fitnessGoal ?? 'maintenance',
           budget: profile?.budgetPreference ?? 'moderate',
           favorites: favorites.map((f) => f.food.name),
-          avoid: allergies.map((a) => a.food.name),
+          avoid: [
+            ...allergies.map((a) => a.food.name),
+            // Allergies typed in the fitness profile are free text, not food rows.
+            ...(profile?.allergies?.trim()
+              ? [`anything containing (allergy): ${profile.allergies.trim()}`]
+              : []),
+          ],
         };
       },
       buildPrompt: (context) =>
