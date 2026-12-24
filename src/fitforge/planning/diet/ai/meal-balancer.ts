@@ -3,7 +3,8 @@ import {
   canJoinMeal,
   foodKey,
   foodRule,
-  MAX_PULSE_SERVINGS_PER_DAY,
+  MAX_GROUP_SERVINGS_PER_DAY,
+  missingMealParts,
   type FoodRule,
 } from './food-rules';
 
@@ -29,6 +30,14 @@ const MAX_MEAL_SHARE: Record<MealType, number> = {
   dinner: 0.4,
 };
 
+/** Keeps every meal worth sitting down for. */
+const MIN_MEAL_SHARE: Record<MealType, number> = {
+  breakfast: 0.18,
+  lunch: 0.22,
+  snack: 0.08,
+  dinner: 0.22,
+};
+
 /** About 40% above the 14 g per 1,000 kcal guideline. */
 const maxFibre = (calories: number) => (calories / 1000) * 20;
 
@@ -44,6 +53,19 @@ function total(items: Item[]): DayTarget {
   }
   return sum;
 }
+
+const missingParts = (items: Item[]) =>
+  [...new Set(items.map((item) => item.mealType))].reduce(
+    (sum, mealType) =>
+      sum +
+      missingMealParts(
+        mealType,
+        items
+          .filter((item) => item.mealType === mealType)
+          .map((item) => item.food),
+      ),
+    0,
+  );
 
 /** Lower is better: distance from the targets plus how unrealistic the day is. */
 function cost(items: Item[], target: DayTarget, usual: Set<string>): number {
@@ -66,10 +88,14 @@ function cost(items: Item[], target: DayTarget, usual: Set<string>): number {
   let lopsided = 0;
   for (const [mealType, calories] of perMeal) {
     const share = calories / target.calories;
-    lopsided += Math.max(0, share - MAX_MEAL_SHARE[mealType]) ** 2;
+    lopsided +=
+      Math.max(0, share - MAX_MEAL_SHARE[mealType]) ** 2 +
+      5 * Math.max(0, MIN_MEAL_SHARE[mealType] - share) ** 2;
   }
 
   return (
+    // A grain, protein and vegetable at lunch and dinner outweigh all else.
+    missingParts(items) +
     // Calories and protein first, then fat and carbs, then an even spread.
     10 * gap('calories') ** 2 +
     20 * Math.min(0, protein) ** 2 +
@@ -87,21 +113,22 @@ function cost(items: Item[], target: DayTarget, usual: Set<string>): number {
 
 /** Servings of this food that still fit today, ignoring `except`. */
 function room(items: Item[], mealType: MealType, food: Food, except?: Item) {
+  const { perMeal, perDay, group } = food.rule;
   let inMeal = 0;
   let inDay = 0;
-  let pulses = 0;
+  let inGroup = 0;
   for (const item of items) {
     if (item === except) continue;
-    if (item.food.rule.group === 'pulse') pulses += item.quantity;
+    if (item.food.rule.group === group) inGroup += item.quantity;
     if (item.food.key !== food.key) continue;
     inDay += item.quantity;
     if (item.mealType === mealType) inMeal += item.quantity;
   }
-  const { perMeal, perDay, group } = food.rule;
+  const groupLimit = group && MAX_GROUP_SERVINGS_PER_DAY[group];
   return Math.min(
     perMeal - inMeal,
     perDay - inDay,
-    group === 'pulse' ? MAX_PULSE_SERVINGS_PER_DAY - pulses : Infinity,
+    groupLimit ? groupLimit - inGroup : Infinity,
   );
 }
 
@@ -244,9 +271,14 @@ function swapSimilar(
   );
 }
 
-function meetsTargets(items: Item[], target: DayTarget): boolean {
+function meetsTargets(
+  items: Item[],
+  target: DayTarget,
+  maxMissingParts = 0,
+): boolean {
   const sum = total(items);
   return (
+    missingParts(items) <= maxMissingParts &&
     Math.abs(sum.calories / target.calories - 1) <= 0.05 &&
     sum.protein >= target.protein * 0.95 &&
     Math.abs(sum.carbs / target.carbs - 1) <= 0.1 &&
@@ -320,8 +352,13 @@ export function balancePlan(
           ),
           food,
         );
-        if (menus.has(menuOf(varied)) || !meetsTargets(varied, target))
+        // Some catalogs have no vegetable, so only refuse to lose a part.
+        if (
+          menus.has(menuOf(varied)) ||
+          !meetsTargets(varied, target, missingParts(items))
+        ) {
           continue;
+        }
         items = varied;
         break;
       }

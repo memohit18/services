@@ -50,8 +50,8 @@ const RULES: Record<string, FoodRule> = {
   milk: rule('dairy', 0.5, 1.5, 2),
   curd: rule('dairy', 0.5, 2, 3),
   chaas: rule('dairy', 1, 1, 2),
-  banana: rule('fruit', 1, 2, 3, 3.1),
-  apple: rule('fruit', 1, 1, 2, 4.4),
+  banana: rule('fruit', 1, 2, 2, 3.1),
+  apple: rule('fruit', 1, 1, 1, 4.4),
   guava: rule('fruit', 1, 2, 2, 5.4),
   peanuts: rule('nut', 0.5, 1, 1.5, 2.5),
   'peanut butter': rule('nut', 1, 2, 2, 0.8),
@@ -62,11 +62,14 @@ const RULES: Record<string, FoodRule> = {
   'palak sabzi': rule('sabzi', 0.5, 2, 2, 2.4),
   'gobhi sabzi': rule('sabzi', 0.5, 2, 2, 2.3),
   'bhindi sabzi': rule('sabzi', 0.5, 2, 2, 2.5),
-  salad: rule(undefined, 1, 1, 2, 0.5),
+  salad: rule(undefined, 1, 1, 1, 0.5),
 };
 
-/** Dal, chana, rajma and soya share one daily limit. */
-export const MAX_PULSE_SERVINGS_PER_DAY = 2;
+/** Daily servings shared by a whole group, e.g. all dals or all fruit. */
+export const MAX_GROUP_SERVINGS_PER_DAY: Partial<Record<FoodGroup, number>> = {
+  pulse: 2,
+  fruit: 3,
+};
 
 /** Meals where a food may be added. Groups not listed fit any meal. */
 const GROUP_MEALS: Partial<Record<FoodGroup, string[]>> = {
@@ -94,6 +97,29 @@ export function canJoinMeal(
     !ONE_PER_MEAL.includes(group) ||
     !others.some((other) => other.group === group)
   );
+}
+
+const MAIN_MEALS = ['lunch', 'dinner'];
+
+type MealPart = 'grain' | 'protein' | 'vegetable';
+
+function mealPart(key: string, { group }: FoodRule): MealPart | null {
+  if (group === 'grain') return 'grain';
+  if (group === 'protein' || group === 'pulse' || key === 'egg') {
+    return 'protein';
+  }
+  return group === 'sabzi' || key === 'salad' ? 'vegetable' : null;
+}
+
+/** Lunch and dinner need a grain, a protein or dal, and a vegetable. */
+export function missingMealParts(
+  mealType: string,
+  foods: { key: string; rule: FoodRule }[],
+): number {
+  if (!MAIN_MEALS.includes(mealType)) return 0;
+  const parts = new Set(foods.map(({ key, rule }) => mealPart(key, rule)));
+  parts.delete(null);
+  return 3 - parts.size;
 }
 
 export const foodKey = (name: string) => name.trim().toLowerCase();

@@ -103,4 +103,38 @@ describe('balancePlan', () => {
       }
     }
   });
+
+  it('turns a plain rice dinner into a complete meal', () => {
+    const week = WEEK.filter(
+      (meal) => meal.dayNumber !== 1 || meal.foodName !== 'Paneer',
+    );
+    const [first] = balancePlan(week, CATALOG, TARGET);
+    const dinner = first.meals.filter((meal) => meal.mealType === 'dinner');
+    const names = dinner.map((meal) => meal.foodName).join();
+    const calories = dinner.reduce(
+      (sum, meal) =>
+        sum +
+        meal.quantity * CATALOG.find((f) => f.name === meal.foodName)!.calories,
+      0,
+    );
+    expect(names).toMatch(/Rice|Roti/);
+    expect(names).toMatch(/Chicken|Fish|Paneer|Dal|Rajma|Egg/);
+    expect(names).toMatch(/Sabzi/);
+    expect(calories / TARGET.calories).toBeGreaterThan(0.18);
+  });
+
+  it('allows at most three fruits a day, two of them bananas', () => {
+    const fruity = WEEK.map((meal) => ({
+      ...meal,
+      quantity: meal.foodName === 'Banana' ? 6 : meal.quantity,
+    }));
+    for (const { meals } of balancePlan(fruity, CATALOG, TARGET)) {
+      const count = (name: string) =>
+        meals
+          .filter((meal) => meal.foodName === name)
+          .reduce((sum, meal) => sum + meal.quantity, 0);
+      expect(count('Banana')).toBeLessThanOrEqual(2);
+      expect(count('Banana') + count('Apple')).toBeLessThanOrEqual(3);
+    }
+  });
 });

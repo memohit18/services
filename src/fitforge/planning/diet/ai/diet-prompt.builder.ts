@@ -101,7 +101,8 @@ Rules:
 - meals must cover days 1..${ctx.days}.
 - Each day must include mealType values appropriate for ${ctx.mealsPerDay} meals/day from: breakfast, lunch, snack, dinner.
 - Build each meal from 2-4 foods that Indians really eat together, e.g. roti + dal + sabzi + curd, or poha + peanuts + milk.
-- Where the catalog allows, include a vegetable at lunch and dinner, a pulse every day and a fruit every day.
+- Lunch and dinner must each have a grain (rice or roti), a protein or dal, and a vegetable.
+- Where the catalog allows, include a pulse and a fruit every day, and at most 3 fruits a day.
 - Use one entry per food, repeating dayNumber and mealType.
 - The foods of each day must really add up to about ${ctx.dailyCalories} kcal, at least ${ctx.dailyProtein} g protein, ${ctx.dailyCarbs} g carbs and ${ctx.dailyFats} g fat. Calculate this from the catalog values.
 - Every day must have a different menu. Rotate breakfasts, pulses, vegetables, proteins and fruits across the week.
