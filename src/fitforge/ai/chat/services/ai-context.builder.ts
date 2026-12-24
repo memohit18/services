@@ -12,8 +12,11 @@ import type {
   WorkoutPlan,
 } from '@prisma/client';
 import { PrismaService } from '../../../../prisma/prisma.service';
-import { resolveDayNumber } from '../../../planning/meal-plans/services/meal-tracking.service';
-import { startOfLocalCalendarDay } from '../../../tracking/checkins/aggregator/daily-aggregator.engine';
+import {
+  calendarDay,
+  dayBounds,
+  planDayNumber,
+} from '../../../shared/utils/calendar-day';
 import {
   computeStreak,
   type StreakResult,
@@ -109,9 +112,8 @@ export class AIContextBuilder {
   }
 
   async build(userId: string): Promise<CoachContext> {
-    const dayStart = startOfLocalCalendarDay();
-    const dayEnd = new Date(dayStart);
-    dayEnd.setUTCDate(dayEnd.getUTCDate() + 1);
+    const day = calendarDay();
+    const { start: dayStart, end: dayEnd } = dayBounds(day);
 
     const [
       user,
@@ -159,7 +161,7 @@ export class AIContextBuilder {
         take: 14,
       }),
       this.prisma.dailyCheckin.findFirst({
-        where: { userId, checkInDate: dayStart },
+        where: { userId, checkInDate: day },
       }),
       this.prisma.dailyCheckin.findMany({
         where: { userId },
@@ -193,7 +195,7 @@ export class AIContextBuilder {
       }),
     ]);
 
-    const planDay = mealPlan ? resolveDayNumber(mealPlan, dayStart) : null;
+    const planDay = mealPlan ? planDayNumber(mealPlan, day) : null;
     const plannedMeals: PlannedMealSnapshot[] = (mealPlan?.items ?? [])
       .filter((item) => item.dayNumber === planDay)
       .map((item) => ({
@@ -261,7 +263,7 @@ export class AIContextBuilder {
       waterTargetMl: WATER_TARGET_ML,
     });
 
-    const today = dayStart.toISOString().slice(0, 10);
+    const today = day.toISOString().slice(0, 10);
     const streakDays = recentCheckins.map((c) => {
       const date = c.checkInDate.toISOString().slice(0, 10);
       const assigned = Math.max(c.mealsCompleted + c.mealsSkipped, 0);

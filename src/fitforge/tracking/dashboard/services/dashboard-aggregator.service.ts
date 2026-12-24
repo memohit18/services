@@ -1,8 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { DailyCheckin } from '@prisma/client';
-import {
-  startOfLocalCalendarDay,
-} from '../../checkins/aggregator/daily-aggregator.engine';
+import { calendarDay } from '../../../shared/utils/calendar-day';
 import { DailyAggregatorService } from '../../checkins/services/daily-aggregator.service';
 import { ComplianceService } from '../../compliance/services/compliance.service';
 import { WATER_TARGET_ML } from '../engines/score.engine';
@@ -32,7 +30,7 @@ export class AggregatorService {
   async rebuildToday(userId: string) {
     return this.dailyAggregator.rebuildForDate(
       userId,
-      startOfLocalCalendarDay(),
+      calendarDay(),
     );
   }
 

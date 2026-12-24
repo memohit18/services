@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { getPagination, PaginationQueryDto } from '../../../../common/dto/pagination-query.dto';
 import { paginatedResponse, successResponse } from '../../../../common/utils/api-response';
-import { startOfLocalCalendarDay } from '../aggregator/daily-aggregator.engine';
+import { calendarDay } from '../../../shared/utils/calendar-day';
 import { CreateCheckinDto } from '../dto/create-checkin.dto';
 import { DailyCheckinRepository } from '../repositories/daily-checkin.repository';
 import { DailyAggregatorService } from './daily-aggregator.service';
@@ -21,7 +21,7 @@ export class CheckinsService {
   async checkin(userId: string, dto: CreateCheckinDto) {
     let checkin = await this.dailyAggregator.rebuildForDate(
       userId,
-      startOfLocalCalendarDay(),
+      calendarDay(),
     );
 
     const hasLegacyOverrides =
@@ -67,7 +67,7 @@ export class CheckinsService {
   async refreshToday(userId: string) {
     return this.dailyAggregator.rebuildForDate(
       userId,
-      startOfLocalCalendarDay(),
+      calendarDay(),
     );
   }
 
@@ -77,7 +77,7 @@ export class CheckinsService {
   async getTodayScore(userId: string) {
     const checkin = await this.dailyAggregator.rebuildForDate(
       userId,
-      startOfLocalCalendarDay(),
+      calendarDay(),
     );
 
     const mealsAssigned = checkin.mealsCompleted + checkin.mealsSkipped;
@@ -129,10 +129,12 @@ export class CheckinsService {
   }
 
   async getMonthlyStats(userId: string) {
-    const now = new Date();
-    const start = new Date(Date.UTC(now.getFullYear(), now.getMonth(), 1));
+    const today = calendarDay();
+    const start = new Date(
+      Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1),
+    );
     const end = new Date(
-      Date.UTC(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59),
+      Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0),
     );
 
     const checkins = await this.dailyCheckinRepository.findInRange(
@@ -152,7 +154,7 @@ export class CheckinsService {
     const workoutsCompleted = checkins.filter((c) => c.workoutCompleted).length;
 
     return successResponse({
-      month: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`,
+      month: today.toISOString().slice(0, 7),
       totalCheckins: totalDays,
       avgDietCompliance: avgCompliance,
       workoutsCompleted,

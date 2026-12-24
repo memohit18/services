@@ -8,17 +8,15 @@ import {
   FitForgeCacheKeys,
   RedisService,
 } from '../../../../infrastructure/redis/redis.service';
-import { startOfLocalCalendarDay } from '../../../../tracking/checkins/aggregator/daily-aggregator.engine';
+import {
+  calendarDay,
+  weekdayNumber,
+} from '../../../../shared/utils/calendar-day';
 import { DailyAggregatorService } from '../../../../tracking/checkins/services/daily-aggregator.service';
 import { EndWorkoutSessionDto } from '../dto/end-session.dto';
 import { StartWorkoutSessionDto } from '../dto/start-session.dto';
 import { WorkoutSessionRepository } from '../repositories/workout-session.repository';
 import { WorkoutAnalyticsService } from './workout-analytics.service';
-
-function startOfUtcDay(date: Date | string = new Date()) {
-  const d = date instanceof Date ? date : new Date(date);
-  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
-}
 
 function parseReplacementName(notes: string | null): string | null {
   if (!notes) return null;
@@ -40,7 +38,7 @@ export class WorkoutSessionService {
     const day = await this.resolveTodayPlanDay(userId);
     const active = await this.sessions.findActive(userId);
     return {
-      date: startOfUtcDay().toISOString().slice(0, 10),
+      date: calendarDay().toISOString().slice(0, 10),
       workoutPlanDay: day
         ? {
             id: day.id,
@@ -369,7 +367,7 @@ export class WorkoutSessionService {
 
     const checkin = await this.dailyAggregator.rebuildForDate(
       userId,
-      startOfLocalCalendarDay(completedAt),
+      calendarDay(completedAt),
     );
 
     const full = await this.sessions.findById(updated.id, userId);
@@ -467,9 +465,7 @@ export class WorkoutSessionService {
     }
 
     const maxDay = plan.days.reduce((m, d) => Math.max(m, d.dayNumber), 1);
-    const jsDay = new Date().getUTCDay();
-    const weekday = jsDay === 0 ? 7 : jsDay;
-    const dayNumber = ((weekday - 1) % maxDay) + 1;
+    const dayNumber = ((weekdayNumber() - 1) % maxDay) + 1;
     return (
       plan.days.find((d) => d.dayNumber === dayNumber) ?? plan.days[0] ?? null
     );

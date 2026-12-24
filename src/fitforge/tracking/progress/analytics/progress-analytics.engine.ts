@@ -1,3 +1,4 @@
+import { calendarDay } from '../../../shared/utils/calendar-day';
 import type {
   ProgressLog,
   TransformationTarget,
@@ -86,7 +87,7 @@ function round1(n: number) {
 }
 
 function toDateKey(d: Date) {
-  return d.toISOString().slice(0, 10);
+  return calendarDay(d).toISOString().slice(0, 10);
 }
 
 function series(
@@ -405,8 +406,7 @@ function computeStreak(
   }
 
   let streak = 0;
-  const cursor = new Date();
-  cursor.setUTCHours(0, 0, 0, 0);
+  const cursor = calendarDay();
   if (!days.has(toDateKey(cursor))) {
     cursor.setUTCDate(cursor.getUTCDate() - 1);
   }

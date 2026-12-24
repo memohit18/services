@@ -3,10 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../../../common/decorators/current-user.decorator';
 import type { CurrentUserPayload } from '../../../../common/decorators/current-user.decorator';
 import { successResponse } from '../../../../common/utils/api-response';
-import {
-  dayBoundsUtc,
-  startOfLocalCalendarDay,
-} from '../../../tracking/checkins/aggregator/daily-aggregator.engine';
+import { calendarDay, dayBounds } from '../../../shared/utils/calendar-day';
 import { HydrationLogRepository } from '../../../tracking/checkins/repositories/hydration-log.repository';
 import { HydrationService } from '../../../tracking/checkins/services/hydration.service';
 import { LogHydrationDto } from '../dto/log-hydration.dto';
@@ -36,8 +33,7 @@ export class HydrationController {
   @Get('today')
   @ApiOperation({ summary: "Today's hydration total + events" })
   async today(@CurrentUser() user: CurrentUserPayload) {
-    const start = startOfLocalCalendarDay();
-    const { end } = dayBoundsUtc(start);
+    const { start, end } = dayBounds();
     const logs = await this.hydrationLogRepository.findForDay(
       user.userId,
       start,
@@ -45,7 +41,7 @@ export class HydrationController {
     );
     const currentMl = logs.reduce((sum, l) => sum + l.amountMl, 0);
     return successResponse({
-      date: start.toISOString().slice(0, 10),
+      date: calendarDay().toISOString().slice(0, 10),
       ...this.hydrationService.formatHydration(currentMl),
       events: logs.map((l) => ({
         id: l.id,

@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { WORKOUT_SESSION_STATUSES } from '../../../../../db-schema/postgres/constants/fitforge-values';
 import { PrismaService } from '../../../../prisma/prisma.service';
-import { startOfLocalCalendarDay } from '../aggregator/daily-aggregator.engine';
+import { calendarDay, dayBounds } from '../../../shared/utils/calendar-day';
 import { CreateWorkoutSessionDto } from '../dto/create-workout-session.dto';
 import { WorkoutSessionLogRepository } from '../repositories/workout-session-log.repository';
 import { DailyAggregatorService } from './daily-aggregator.service';
@@ -53,16 +53,14 @@ export class WorkoutSessionService {
       completedAt,
     });
 
-    const day = startOfLocalCalendarDay(completedAt ?? new Date());
+    const day = calendarDay(completedAt ?? new Date());
     const checkin = await this.dailyAggregator.rebuildForDate(userId, day);
 
     return { session, checkin };
   }
 
   async listToday(userId: string) {
-    const start = startOfLocalCalendarDay();
-    const end = new Date(start);
-    end.setUTCDate(end.getUTCDate() + 1);
+    const { start, end } = dayBounds();
     return this.sessionLogRepository.findForDay(userId, start, end);
   }
 }

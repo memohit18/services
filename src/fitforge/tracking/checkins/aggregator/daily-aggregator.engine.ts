@@ -108,22 +108,6 @@ export function aggregateDailyCheckin(
   };
 }
 
-export function dayBoundsUtc(day: Date): { start: Date; end: Date } {
-  const start = new Date(
-    Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate()),
-  );
-  const end = new Date(start);
-  end.setUTCDate(end.getUTCDate() + 1);
-  return { start, end };
-}
-
-/** Local calendar day as UTC midnight (matches diet planner / meal tracking). */
-export function startOfLocalCalendarDay(date: Date = new Date()): Date {
-  return new Date(
-    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()),
-  );
-}
-
 export type CheckinSummarySlice = Pick<
   DailyCheckin,
   | 'waterIntakeMl'

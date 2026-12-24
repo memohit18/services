@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { HydrationLogRepository } from '../repositories/hydration-log.repository';
 import { DailyAggregatorService } from './daily-aggregator.service';
-import { startOfLocalCalendarDay } from '../aggregator/daily-aggregator.engine';
+import { calendarDay } from '../../../shared/utils/calendar-day';
 
 const HYDRATION_TARGET_ML = 4000;
 
@@ -26,7 +26,7 @@ export class HydrationService {
 
     const checkin = await this.dailyAggregator.rebuildForDate(
       userId,
-      startOfLocalCalendarDay(at),
+      calendarDay(at),
     );
 
     return {

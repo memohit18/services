@@ -12,37 +12,16 @@ import {
   RedisService,
 } from '../../../infrastructure/redis/redis.service';
 import { DailyAggregatorService } from '../../../tracking/checkins/services/daily-aggregator.service';
+import {
+  calendarDay,
+  dayBounds,
+  planDayNumber,
+} from '../../../shared/utils/calendar-day';
 import { toMealAmountView } from '../../../shared/utils/food-amount.util';
 import { ReplaceMealDto } from '../dto/replace-meal.dto';
 import { MealItemRepository } from '../repositories/meal-item.repository';
 import { MealLogRepository } from '../repositories/meal-log.repository';
 import { MealPlanRepository } from '../repositories/meal-plan.repository';
-
-function startOfUtcDay(date: Date | string = new Date()) {
-  const d = date instanceof Date ? date : new Date(date);
-  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
-}
-
-export function resolveDayNumber(
-  mealPlan: { startDate: Date | string | null; items: { dayNumber: number }[] },
-  date: Date,
-) {
-  const maxDay = mealPlan.items.reduce(
-    (max, item) => Math.max(max, item.dayNumber),
-    7,
-  );
-  if (mealPlan.startDate) {
-    const startRaw =
-      mealPlan.startDate instanceof Date
-        ? mealPlan.startDate
-        : new Date(mealPlan.startDate);
-    const start = startOfUtcDay(startRaw);
-    const diffDays = Math.floor((date.getTime() - start.getTime()) / 86_400_000);
-    return ((diffDays % maxDay) + maxDay) % maxDay + 1;
-  }
-  const jsDay = date.getUTCDay();
-  return jsDay === 0 ? 7 : jsDay;
-}
 
 @Injectable()
 export class MealTrackingService {
@@ -57,23 +36,22 @@ export class MealTrackingService {
 
   async getToday(userId: string, dateInput?: string) {
     const date = dateInput
-      ? startOfUtcDay(new Date(`${dateInput}T00:00:00.000Z`))
-      : startOfUtcDay();
-    const dayEnd = new Date(date);
-    dayEnd.setUTCDate(dayEnd.getUTCDate() + 1);
+      ? calendarDay(`${dateInput}T00:00:00.000Z`)
+      : calendarDay();
+    const { start, end } = dayBounds(date);
 
     const plan = await this.mealPlanRepository.findActive(userId);
     if (!plan) {
       throw new NotFoundException('No active meal plan');
     }
 
-    const dayNumber = resolveDayNumber(plan, date);
+    const dayNumber = planDayNumber(plan, date);
     const items = plan.items.filter((item) => item.dayNumber === dayNumber);
     const logs = await this.mealLogRepository.findTodayForItems(
       userId,
       items.map((i) => i.id),
-      date,
-      dayEnd,
+      start,
+      end,
     );
     const logByItem = new Map<string, (typeof logs)[number]>();
     for (const log of logs) {
@@ -235,8 +213,8 @@ export class MealTrackingService {
       throw new NotFoundException('Food not found');
     }
 
-    const date = startOfUtcDay();
-    const dayNumber = resolveDayNumber(plan, date);
+    const date = calendarDay();
+    const dayNumber = planDayNumber(plan, date);
     const calories = Math.round(food.calories * quantity);
     const protein = Math.round(food.protein * quantity * 10) / 10;
     const carbs = Math.round(food.carbs * quantity * 10) / 10;
@@ -439,9 +417,7 @@ export class MealTrackingService {
   }
 
   private todayBounds() {
-    const dayStart = startOfUtcDay();
-    const dayEnd = new Date(dayStart);
-    dayEnd.setUTCDate(dayEnd.getUTCDate() + 1);
+    const { start: dayStart, end: dayEnd } = dayBounds();
     return { dayStart, dayEnd };
   }
 }

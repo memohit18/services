@@ -19,25 +19,11 @@ import {
   toProgressLogResponse,
   toProgressPhotoResponse,
 } from '../mappers/progress.mapper';
+import { calendarDay, dayBounds } from '../../../shared/utils/calendar-day';
 import { DailyAggregatorService } from '../../checkins/services/daily-aggregator.service';
 import { AnalyticsRepository } from '../repositories/analytics.repository';
 import { PhotoRepository } from '../repositories/photo.repository';
 import { ProgressRepository } from '../repositories/progress.repository';
-
-function startOfUtcDay(d = new Date()) {
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
-}
-
-function parseDayStart(isoDate: string) {
-  const [y, m, d] = isoDate.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d));
-}
-
-function parseDayEndExclusive(isoDate: string) {
-  const start = parseDayStart(isoDate);
-  start.setUTCDate(start.getUTCDate() + 1);
-  return start;
-}
 
 @Injectable()
 export class ProgressService {
@@ -49,17 +35,16 @@ export class ProgressService {
     private readonly dailyAggregator: DailyAggregatorService,
   ) {}
 
-  /** One progress entry per UTC day — upserts today's row. */
+  /** One progress entry per day — upserts today's row. */
   async create(userId: string, dto: CreateProgressDto) {
     this.assertHasMeasurement(dto);
-    const dayStart = startOfUtcDay();
-    const dayEnd = new Date(dayStart);
-    dayEnd.setUTCDate(dayEnd.getUTCDate() + 1);
+    const day = calendarDay();
+    const { start, end } = dayBounds(day);
 
     const existing = await this.progressRepository.findForDay(
       userId,
-      dayStart,
-      dayEnd,
+      start,
+      end,
     );
 
     if (existing) {
@@ -74,7 +59,7 @@ export class ProgressService {
         ...(dto.thighCm !== undefined ? { thighCm: dto.thighCm } : {}),
         ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
       });
-      await this.dailyAggregator.rebuildForDate(userId, dayStart);
+      await this.dailyAggregator.rebuildForDate(userId, day);
       return toProgressLogResponse(updated);
     }
 
@@ -88,7 +73,7 @@ export class ProgressService {
       thighCm: dto.thighCm,
       notes: dto.notes,
     });
-    await this.dailyAggregator.rebuildForDate(userId, dayStart);
+    await this.dailyAggregator.rebuildForDate(userId, day);
     return toProgressLogResponse(created);
   }
 
@@ -98,7 +83,10 @@ export class ProgressService {
       throw new NotFoundException('Progress log not found');
     }
     const updated = await this.progressRepository.update(id, dto);
-    await this.dailyAggregator.rebuildForDate(userId, startOfUtcDay(log.createdAt));
+    await this.dailyAggregator.rebuildForDate(
+      userId,
+      calendarDay(log.createdAt),
+    );
     return toProgressLogResponse(updated);
   }
 
@@ -109,8 +97,8 @@ export class ProgressService {
 
   async getHistory(userId: string, query: ProgressHistoryQueryDto) {
     const { page, limit, skip } = getPagination(query);
-    const from = query.from ? parseDayStart(query.from) : undefined;
-    const to = query.to ? parseDayEndExclusive(query.to) : undefined;
+    const from = query.from ? dayBounds(new Date(query.from)).start : undefined;
+    const to = query.to ? dayBounds(new Date(query.to)).end : undefined;
     const [items, total] = await this.progressRepository.findHistory({
       userId,
       skip,
@@ -132,8 +120,8 @@ export class ProgressService {
   }
 
   async getAnalytics(userId: string, query: ProgressAnalyticsQueryDto = {}) {
-    const from = query.from ? parseDayStart(query.from) : undefined;
-    const to = query.to ? parseDayEndExclusive(query.to) : undefined;
+    const from = query.from ? dayBounds(new Date(query.from)).start : undefined;
+    const to = query.to ? dayBounds(new Date(query.to)).end : undefined;
     const ctx = await this.analyticsRepository.loadAnalyticsContext(
       userId,
       from,

@@ -2,10 +2,7 @@ import { countMeals } from '../../../shared/utils/meal-status';
 import { findPlannedMeals } from '../../checkins/repositories/planned-meals';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../../prisma/prisma.service';
-import {
-  dayBoundsUtc,
-  startOfLocalCalendarDay,
-} from '../../checkins/aggregator/daily-aggregator.engine';
+import { calendarDay, dayBounds } from '../../../shared/utils/calendar-day';
 
 @Injectable()
 export class DashboardRepository {
@@ -35,13 +32,13 @@ export class DashboardRepository {
     });
   }
 
-  async countAssignedMealsToday(userId: string, day = startOfLocalCalendarDay()) {
+  async countAssignedMealsToday(userId: string, day = calendarDay()) {
     const planned = await findPlannedMeals(this.prisma, userId, day);
     return countMeals(planned, []).assigned;
   }
 
   findRecentCheckins(userId: string, days = 60) {
-    const end = startOfLocalCalendarDay();
+    const end = calendarDay();
     const start = new Date(end);
     start.setUTCDate(start.getUTCDate() - (days - 1));
     return this.prisma.dailyCheckin.findMany({
@@ -53,8 +50,8 @@ export class DashboardRepository {
     });
   }
 
-  async findTodayRawCounts(userId: string, day = startOfLocalCalendarDay()) {
-    const { start, end } = dayBoundsUtc(day);
+  async findTodayRawCounts(userId: string, day = calendarDay()) {
+    const { start, end } = dayBounds(day);
     const [mealLogs, hydrationLogs, workoutSessions, progressLogs] =
       await Promise.all([
         this.prisma.mealLog.count({

@@ -1,10 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../../prisma/prisma.service';
-import {
-  aggregateDailyCheckin,
-  dayBoundsUtc,
-  startOfLocalCalendarDay,
-} from '../aggregator/daily-aggregator.engine';
+import { aggregateDailyCheckin } from '../aggregator/daily-aggregator.engine';
+import { calendarDay, dayBounds } from '../../../shared/utils/calendar-day';
 import { findPlannedMeals } from '../repositories/planned-meals';
 import { DailyCheckinRepository } from '../repositories/daily-checkin.repository';
 import { HydrationLogRepository } from '../repositories/hydration-log.repository';
@@ -23,9 +20,9 @@ export class DailyAggregatorService {
    * Rebuild DailyCheckin for a calendar day from meal / hydration /
    * workout-session / progress raw events.
    */
-  async rebuildForDate(userId: string, day: Date = startOfLocalCalendarDay()) {
-    const checkInDate = startOfLocalCalendarDay(day);
-    const { start, end } = dayBoundsUtc(checkInDate);
+  async rebuildForDate(userId: string, day: Date = calendarDay()) {
+    const checkInDate = calendarDay(day);
+    const { start, end } = dayBounds(checkInDate);
 
     const [
       mealLogs,

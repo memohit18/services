@@ -1,3 +1,8 @@
+import {
+  calendarDay,
+  dayBounds,
+  planDayNumber,
+} from '../../../shared/utils/calendar-day';
 import { resolveMealStatus } from '../../../shared/utils/meal-status';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { DailyCheckin, DietPlan, FoodMaster, MealPlanItem } from '@prisma/client';
@@ -69,9 +74,8 @@ export class DietPlannerService {
   ) {}
 
   async getDashboard(userId: string, dateInput?: string) {
-    const date = dateInput ? parseDateOnly(dateInput) : startOfLocalDay(new Date());
-    const dayEnd = new Date(date);
-    dayEnd.setUTCDate(dayEnd.getUTCDate() + 1);
+    const date = dateInput ? parseDateOnly(dateInput) : calendarDay();
+    const { start, end } = dayBounds(date);
 
     const [dietPlan, mealPlan, profile, transformation, todayCheckin, hasWorkoutPlan] =
       await Promise.all([
@@ -102,7 +106,7 @@ export class DietPlannerService {
       throw new NotFoundException('No active diet plan. Generate targets first.');
     }
 
-    const dayNumber = mealPlan ? resolveDayNumber(mealPlan, date) : 1;
+    const dayNumber = mealPlan ? planDayNumber(mealPlan, date) : 1;
     const todayItems = mealPlan
       ? mealPlan.items.filter((item) => item.dayNumber === dayNumber)
       : [];
@@ -112,7 +116,7 @@ export class DietPlannerService {
           where: {
             userId,
             mealPlanItemId: { in: todayItems.map((item) => item.id) },
-            consumedAt: { gte: date, lt: dayEnd },
+            consumedAt: { gte: start, lt: end },
           },
           include: { mealPlanItem: true },
         })
@@ -573,43 +577,9 @@ function computeCompliance(meals: ReturnType<typeof buildMealSlots>) {
   return Math.round((completed / meals.length) * 100);
 }
 
-function resolveDayNumber(
-  mealPlan: { startDate: Date | string | null; items: MealPlanItem[] },
-  date: Date,
-) {
-  const maxDay = mealPlan.items.reduce(
-    (max, item) => Math.max(max, item.dayNumber),
-    7,
-  );
-  if (mealPlan.startDate) {
-    const start = startOfLocalDay(mealPlan.startDate);
-    const diffDays = Math.floor((date.getTime() - start.getTime()) / 86_400_000);
-    return (diffDays % maxDay) + 1;
-  }
-  const jsDay = date.getUTCDay();
-  return jsDay === 0 ? 7 : jsDay;
-}
-
 function parseDateOnly(value: string) {
   const [year, month, day] = value.split('-').map(Number);
   return new Date(Date.UTC(year, month - 1, day));
-}
-
-/** Accept Date or ISO string (e.g. Redis-cached meal plan startDate). */
-function toDate(value: Date | string): Date {
-  if (value instanceof Date) {
-    return value;
-  }
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    throw new TypeError(`Invalid date value: ${String(value)}`);
-  }
-  return parsed;
-}
-
-function startOfLocalDay(date: Date | string) {
-  const d = toDate(date);
-  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
 }
 
 function percentOf(current: number, target: number) {

@@ -1,6 +1,5 @@
 import {
   aggregateDailyCheckin,
-  startOfLocalCalendarDay,
 } from './daily-aggregator.engine';
 
 describe('aggregateDailyCheckin', () => {
@@ -104,13 +103,5 @@ describe('meal counts', () => {
     expect(aggregate(['completed', 'partial']).mealsCompleted).toBe(1);
     expect(aggregate(['completed', 'skipped']).mealsCompleted).toBe(1);
     expect(aggregate(['skipped', 'skipped']).mealsSkipped).toBe(1);
-  });
-});
-
-describe('startOfLocalCalendarDay', () => {
-  it('returns UTC midnight for local calendar components', () => {
-    const d = new Date(2026, 6, 10, 15, 30, 0);
-    const start = startOfLocalCalendarDay(d);
-    expect(start.toISOString()).toBe('2026-07-10T00:00:00.000Z');
   });
 });
