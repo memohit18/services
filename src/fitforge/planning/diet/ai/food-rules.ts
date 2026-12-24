@@ -71,6 +71,25 @@ export const MAX_GROUP_SERVINGS_PER_DAY: Partial<Record<FoodGroup, number>> = {
   fruit: 3,
 };
 
+/** Days a week for one food, so the same dish does not fill the plan. */
+const MAX_DAYS_PER_WEEK: Partial<Record<FoodGroup, number>> = {
+  breakfast: 2,
+  protein: 4,
+  pulse: 4,
+  fruit: 5,
+  sabzi: 5,
+};
+
+/** Days a food may have been served by day `day`, spread through the week. */
+export function maxDaysSoFar({ group }: FoodRule, day: number): number {
+  const perWeek = group && MAX_DAYS_PER_WEEK[group];
+  return perWeek ? Math.ceil((perWeek * day) / 7) : Infinity;
+}
+
+/** Roti, rice, poha and similar: one is enough at breakfast. */
+export const isStaple = ({ group }: FoodRule) =>
+  group === 'grain' || group === 'breakfast';
+
 /** Meals where a food may be added. Groups not listed fit any meal. */
 const GROUP_MEALS: Partial<Record<FoodGroup, string[]>> = {
   grain: ['lunch', 'dinner'],
@@ -92,6 +111,8 @@ export function canJoinMeal(
   const { group } = rule;
   if (!group) return true;
   if (GROUP_MEALS[group] && !GROUP_MEALS[group].includes(mealType))
+    return false;
+  if (mealType === 'breakfast' && isStaple(rule) && others.some(isStaple))
     return false;
   return (
     !ONE_PER_MEAL.includes(group) ||

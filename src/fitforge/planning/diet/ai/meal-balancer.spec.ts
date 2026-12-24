@@ -137,4 +137,42 @@ describe('balancePlan', () => {
       expect(count('Banana') + count('Apple')).toBeLessThanOrEqual(3);
     }
   });
+
+  it('does not build the whole week on one protein or breakfast', () => {
+    const days = balancePlan(WEEK, CATALOG, TARGET);
+    const daysWith = (name: string) =>
+      days.filter(({ meals }) => meals.some((meal) => meal.foodName === name))
+        .length;
+    for (const name of ['Chicken Breast', 'Fish', 'Paneer']) {
+      expect(daysWith(name)).toBeLessThanOrEqual(5);
+    }
+    expect(daysWith('Poha')).toBeLessThan(7);
+  });
+
+  it('keeps meals to a sensible size with one staple at breakfast', () => {
+    const heavy = WEEK.flatMap((meal) =>
+      meal.mealType === 'breakfast'
+        ? [meal, { ...meal, foodName: 'Roti', quantity: 2 }]
+        : [meal],
+    );
+    for (const { meals } of balancePlan(heavy, CATALOG, TARGET)) {
+      const breakfast = meals.filter((meal) => meal.mealType === 'breakfast');
+      expect(
+        breakfast.filter((meal) => /Roti|Poha|Upma|Idli/.test(meal.foodName))
+          .length,
+      ).toBeLessThanOrEqual(1);
+      for (const type of ['breakfast', 'lunch', 'snack', 'dinner']) {
+        const calories = meals
+          .filter((meal) => meal.mealType === type)
+          .reduce(
+            (sum, meal) =>
+              sum +
+              meal.quantity *
+                CATALOG.find((f) => f.name === meal.foodName)!.calories,
+            0,
+          );
+        expect(calories / TARGET.calories).toBeLessThan(0.38);
+      }
+    }
+  });
 });

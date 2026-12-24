@@ -3,6 +3,8 @@ import {
   canJoinMeal,
   foodKey,
   foodRule,
+  isStaple,
+  maxDaysSoFar,
   MAX_GROUP_SERVINGS_PER_DAY,
   missingMealParts,
   type FoodRule,
@@ -24,11 +26,12 @@ type Item = { mealType: MealType; food: Food; quantity: number };
 const MEAL_ORDER: MealType[] = ['breakfast', 'lunch', 'snack', 'dinner'];
 const MAX_FOODS_PER_MEAL = 5;
 const MAX_MEAL_SHARE: Record<MealType, number> = {
-  breakfast: 0.35,
-  lunch: 0.4,
-  snack: 0.25,
-  dinner: 0.4,
+  breakfast: 0.28,
+  lunch: 0.33,
+  snack: 0.18,
+  dinner: 0.33,
 };
+const ALL_MEALS_SHARE = Object.values(MAX_MEAL_SHARE).reduce((a, b) => a + b);
 
 /** Keeps every meal worth sitting down for. */
 const MIN_MEAL_SHARE: Record<MealType, number> = {
@@ -67,8 +70,24 @@ const missingParts = (items: Item[]) =>
     0,
   );
 
+/** Foods served too often this week, and second staples at breakfast. */
+function repetition(items: Item[], overused: Set<string>): number {
+  const staples = items.filter(
+    ({ mealType, food }) => mealType === 'breakfast' && isStaple(food.rule),
+  ).length;
+  return (
+    items.filter(({ food }) => overused.has(food.key)).length +
+    Math.max(0, staples - 1)
+  );
+}
+
 /** Lower is better: distance from the targets plus how unrealistic the day is. */
-function cost(items: Item[], target: DayTarget, usual: Set<string>): number {
+function cost(
+  items: Item[],
+  target: DayTarget,
+  usual: Set<string>,
+  overused: Set<string>,
+): number {
   const sum = total(items);
   const gap = (key: keyof DayTarget) =>
     (sum[key] - target[key]) / Math.max(1, target[key]);
@@ -85,11 +104,15 @@ function cost(items: Item[], target: DayTarget, usual: Set<string>): number {
     fibre += food.rule.fibre * quantity;
     if (!usual.has(usualKey(mealType, food))) unusual += 1;
   }
+  // With fewer meals a day, each one may be larger.
+  let sharesUsed = 0;
+  for (const mealType of perMeal.keys()) sharesUsed += MAX_MEAL_SHARE[mealType];
+  const larger = ALL_MEALS_SHARE / Math.max(0.01, sharesUsed);
   let lopsided = 0;
   for (const [mealType, calories] of perMeal) {
     const share = calories / target.calories;
     lopsided +=
-      Math.max(0, share - MAX_MEAL_SHARE[mealType]) ** 2 +
+      10 * Math.max(0, share - MAX_MEAL_SHARE[mealType] * larger) ** 2 +
       5 * Math.max(0, MIN_MEAL_SHARE[mealType] - share) ** 2;
   }
 
@@ -104,6 +127,7 @@ function cost(items: Item[], target: DayTarget, usual: Set<string>): number {
     2 * gap('carbs') ** 2 +
     3 * Math.max(0, fibre / maxFibre(target.calories) - 0.9) ** 2 +
     lopsided +
+    0.05 * repetition(items, overused) +
     // Prefer foods the plan already serves at this meal (no rice at snack time).
     0.003 * unusual +
     // Prefer changing a portion over adding another food.
@@ -163,15 +187,16 @@ function balanceDay(
   pool: Food[],
   target: DayTarget,
   usual: Set<string>,
+  overused: Set<string>,
 ): Item[] {
   let current = withinLimits(start);
   const mealTypes = [...new Set(current.map((item) => item.mealType))];
-  let best = cost(current, target, usual);
+  let best = cost(current, target, usual, overused);
 
   for (let round = 0; round < 200; round++) {
     let next: Item[] | null = null;
     const consider = (candidate: Item[]) => {
-      const value = cost(candidate, target, usual);
+      const value = cost(candidate, target, usual, overused);
       if (value < best - 1e-9) {
         best = value;
         next = candidate;
@@ -314,22 +339,54 @@ export function balancePlan(
   const usual = new Set(
     planned.map((item) => usualKey(item.mealType, item.food)),
   );
+  const used = new Map<string, number>();
+  let overused = new Set<string>();
   const balance = (day: Item[], without?: Food) => {
     const usable = (food: Food) => food !== without;
-    const items = balanceDay(day, pool.filter(usable), target, usual);
-    return meetsTargets(items, target)
-      ? items
-      : balanceDay(items, allowed.filter(usable), target, usual);
+    const attempt = (start: Item[], avoid: Set<string>) => {
+      const improve = (items: Item[], choices: Food[]) =>
+        balanceDay(items, choices.filter(usable), target, usual, avoid);
+      const items = improve(start, pool);
+      return meetsTargets(items, target) && !repetition(items, avoid)
+        ? items
+        : improve(items, allowed);
+    };
+
+    // Start from less used foods instead of relying on portions to drop them.
+    const fresh = allowed.filter(
+      (food) => usable(food) && !overused.has(food.key),
+    );
+    let start = day;
+    day.forEach(({ food }, i) => {
+      if (overused.has(food.key)) start = swapSimilar(start, i, fresh, used);
+    });
+    const varied = attempt(start, overused);
+    if (overused.size === 0 || meetsTargets(varied, target)) return varied;
+
+    // Reaching the targets matters more than variety.
+    const anyFood = new Set<string>();
+    const repeated = attempt(day, anyFood);
+    return cost(repeated, target, usual, anyFood) <
+      cost(varied, target, usual, anyFood)
+      ? repeated
+      : varied;
   };
 
-  const used = new Map<string, number>();
   const startMenus = new Set<string>();
   const menus = new Set<string>();
   const dayNumbers = [...new Set(meals.map((meal) => meal.dayNumber))].sort(
     (a, b) => a - b,
   );
 
-  return dayNumbers.map((dayNumber) => {
+  return dayNumbers.map((dayNumber, dayIndex) => {
+    overused = new Set(
+      [...foods.values()]
+        .filter(
+          ({ key, rule }) =>
+            (used.get(key) ?? 0) >= maxDaysSoFar(rule, dayIndex + 1),
+        )
+        .map(({ key }) => key),
+    );
     let start: Item[] = planned
       .filter((item) => item.dayNumber === dayNumber)
       .map(({ mealType, food, quantity }) => ({ mealType, food, quantity }));
@@ -364,8 +421,8 @@ export function balancePlan(
       }
     }
     menus.add(menuOf(items));
-    for (const { food } of items) {
-      used.set(food.key, (used.get(food.key) ?? 0) + 1);
+    for (const key of new Set(items.map(({ food }) => food.key))) {
+      used.set(key, (used.get(key) ?? 0) + 1);
     }
 
     const sum = total(items);

@@ -106,6 +106,8 @@ Rules:
 - Use one entry per food, repeating dayNumber and mealType.
 - The foods of each day must really add up to about ${ctx.dailyCalories} kcal, at least ${ctx.dailyProtein} g protein, ${ctx.dailyCarbs} g carbs and ${ctx.dailyFats} g fat. Calculate this from the catalog values.
 - Every day must have a different menu. Rotate breakfasts, pulses, vegetables, proteins and fruits across the week.
+- In a week, use the same chicken, fish, paneer or dal on at most 4 days and the same breakfast dish on at most 2.
+- No meal may exceed a third of the day's calories. Breakfast has only one of roti, bread, poha, upma, idli, chilla or oats.
 - Prefer favorites and available foods.
 - Never include restricted foods or foods containing the user's allergies.
 - foodName MUST match the catalog exactly (case-insensitive match is ok).
