@@ -8,6 +8,7 @@ import {
   type NormalizedWorkoutPlan,
 } from '../pipeline';
 import { AiContextService } from '../shared/ai-context.service';
+import { resolveEffectiveGoal } from '../../shared/utils/fitness-calculator';
 
 const WORKOUT_GIF_BASE = 'https://cdn.algoarena.co.in/catalog/workout-gifs/v2';
 
@@ -108,7 +109,7 @@ export class AiWorkoutPlanService {
         const exerciseNames = resolvedCatalog.map((e) => e.name);
         const prompt = buildWorkoutPlanPrompt({
           daysPerWeek,
-          fitnessGoal: profile.fitnessGoal,
+          fitnessGoal: resolveEffectiveGoal(profile),
           experienceLevel: profile.experienceLevel ?? 'beginner',
           workoutMode,
           equipmentAvailable,
@@ -129,7 +130,7 @@ export class AiWorkoutPlanService {
         normalizeWorkoutPlan(
           raw,
           context.daysPerWeek,
-          context.profile.fitnessGoal,
+          resolveEffectiveGoal(context.profile),
         ),
       save: async (normalized, context) => {
         const latest = await this.prisma.workoutPlan.findFirst({
@@ -164,7 +165,7 @@ export class AiWorkoutPlanService {
             userId: context.userId,
             version,
             status: 'draft',
-            goal: normalized.goal ?? context.profile.fitnessGoal,
+            goal: normalized.goal ?? resolveEffectiveGoal(context.profile),
             daysPerWeek: normalized.daysPerWeek,
             generatedBy: 'ai',
             aiPrompt: context.prompt,

@@ -86,8 +86,9 @@ export function aggregateDailyCheckin(
     0,
   );
 
+  // 'partial' means still running or ended early, so it earns no credit.
   const workoutCompleted = input.workoutSessions.some(
-    (s) => s.status === 'completed' || s.status === 'partial',
+    (s) => s.status === 'completed',
   );
 
   const latestProgress = input.progressLogs[0] ?? null;

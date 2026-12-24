@@ -431,7 +431,7 @@ function computeCompliance(
   const workoutFromCheckins = checkins.filter((c) => c.workoutCompleted).length;
   const sessionTotal = workoutSessions.length;
   const sessionDone = workoutSessions.filter(
-    (s) => s.status === 'completed' || s.status === 'partial',
+    (s) => s.status === 'completed',
   ).length;
 
   const workoutDone = workoutFromCheckins + sessionDone;

@@ -9,7 +9,11 @@ import {
   FitForgeCacheTTL,
   RedisService,
 } from '../../../infrastructure/redis/redis.service';
-import { calculateFitnessMetrics } from '../../../shared/utils/fitness-calculator';
+import { nameMatchesAllergy } from '../../../shared/utils/allergies';
+import {
+  calculateFitnessMetrics,
+  resolveEffectiveGoal,
+} from '../../../shared/utils/fitness-calculator';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { getPagination, PaginationQueryDto } from '../../../../common/dto/pagination-query.dto';
 import { paginatedResponse } from '../../../../common/utils/api-response';
@@ -127,7 +131,8 @@ export class DietService {
       userId,
       transformationId: context.transformationId,
       version,
-      data: mapped,
+      // Store the goal the targets came from, not the model's wording.
+      data: { ...mapped, goal: goalLabel(context.promptContext.fitnessGoal) },
     });
 
     const mealPlan = await this.mealNormalizer.materializeFromDietPlan({
@@ -238,6 +243,7 @@ export class DietService {
         gender: profile.gender,
         activityLevel: profile.activityLevel,
         fitnessGoal: profile.fitnessGoal,
+        targetWeightKg: profile.targetWeightKg ?? undefined,
       });
       engineCalories = metrics.dailyCalorieTarget;
       engineProtein = metrics.proteinTarget;
@@ -262,6 +268,7 @@ export class DietService {
     const dietType = profile.dietType;
     const filteredCatalog = catalogFoods
       .filter((f) => {
+        if (nameMatchesAllergy(f.name, profile.allergies)) return false;
         if (!f.dietType) return true;
         if (dietType === 'non_vegetarian') return true;
         if (dietType === 'eggetarian') {
@@ -291,7 +298,7 @@ export class DietService {
 
     const mealsPerDay = nutrition?.mealsPerDay ?? 4;
     const promptContext: DietPromptContext = {
-      fitnessGoal: profile.fitnessGoal,
+      fitnessGoal: resolveEffectiveGoal(profile),
       dailyCalories: engineCalories,
       dailyProtein: engineProtein,
       dietType: profile.dietType,
@@ -300,6 +307,7 @@ export class DietService {
       estimatedWeeks: transformation?.estimatedWeeks ?? null,
       favoriteFoods: favorites,
       restrictedFoods: restricted,
+      allergies: profile.allergies,
       availableFoods: available,
       budget: nutrition?.budgetCategory ?? profile.budgetPreference ?? 'moderate',
       cuisine: nutrition?.preferredCuisine ?? 'indian',
@@ -317,4 +325,9 @@ export class DietService {
       transformationId: transformation?.id ?? null,
     };
   }
+}
+
+/** "lean_bulk" -> "Lean Bulk", the format the app already displays. */
+function goalLabel(goal: string) {
+  return goal.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }

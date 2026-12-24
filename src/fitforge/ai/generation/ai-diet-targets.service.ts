@@ -1,7 +1,10 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
-import { calculateFitnessMetrics } from '../../shared/utils/fitness-calculator';
+import {
+  calculateFitnessMetrics,
+  resolveEffectiveGoal,
+} from '../../shared/utils/fitness-calculator';
 import { GeminiService } from '../gemini/gemini.service';
 import {
   AiGenerationPipeline,
@@ -60,7 +63,7 @@ export class AiDietTargetsService {
         buildDietTargetsPrompt({
           dailyCalories: context.dailyCalories,
           proteinTarget: context.proteinTarget,
-          fitnessGoal: context.profile.fitnessGoal,
+          fitnessGoal: resolveEffectiveGoal(context.profile),
           dietType: context.profile.dietType,
           activityLevel: context.profile.activityLevel,
           budgetPreference: context.profile.budgetPreference,
@@ -85,7 +88,7 @@ export class AiDietTargetsService {
             transformationId: context.transformationId,
             version,
             status: 'draft',
-            goal: context.profile.fitnessGoal,
+            goal: resolveEffectiveGoal(context.profile),
             caloriesTarget: context.dailyCalories,
             proteinTarget: context.proteinTarget,
             carbsTarget: normalized.carbs,
@@ -136,6 +139,7 @@ export class AiDietTargetsService {
       gender: profile.gender,
       activityLevel: profile.activityLevel,
       fitnessGoal: profile.fitnessGoal,
+      targetWeightKg: profile.targetWeightKg ?? undefined,
     });
 
     return {

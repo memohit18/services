@@ -5,6 +5,7 @@ import type {
   WorkoutPlanWithDays,
   WorkoutProgressSnapshot,
 } from './ai-context.builder';
+import { resolveEffectiveGoal } from '../../../shared/utils/fitness-calculator';
 
 /**
  * PromptBuilder — turns Context Builder output into the LLM prompt.
@@ -24,7 +25,7 @@ ${
 Gender: ${ctx.profile.gender}
 Weight: ${ctx.profile.weightKg} kg
 Height: ${ctx.profile.heightCm} cm
-Goal: ${ctx.profile.fitnessGoal}
+Goal: ${resolveEffectiveGoal(ctx.profile)}
 Diet Type: ${ctx.profile.dietType}
 Activity: ${ctx.profile.activityLevel}
 Experience: ${ctx.profile.experienceLevel ?? 'n/a'}

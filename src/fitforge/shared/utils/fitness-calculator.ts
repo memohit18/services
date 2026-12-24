@@ -102,13 +102,32 @@ export function calculateBodyFatChangeRate(
   return round1((currentBodyFat - targetBodyFat) / 4);
 }
 
+/**
+ * The setup screen infers the goal from the chosen physique, so it can say
+ * "maintenance" while the target weight is kilos away. The target weight wins.
+ */
+export function resolveEffectiveGoal(input: {
+  fitnessGoal?: string | null;
+  weightKg: number;
+  targetWeightKg?: number | null;
+}): string {
+  const goal = normalizeGoal(input.fitnessGoal ?? undefined);
+  if (goal !== 'maintenance' && goal !== 'maintain_weight') return goal;
+  if (input.targetWeightKg == null) return goal;
+  const change = input.targetWeightKg - input.weightKg;
+  if (change >= 1) return 'lean_bulk';
+  if (change <= -1) return 'fat_loss';
+  return goal;
+}
+
 export function calculateFitnessMetrics(input: FitnessMetricsInput) {
+  const goal = resolveEffectiveGoal(input);
   const bmr = calculateBMR(input);
   const bmi = calculateBMI(input.weightKg, input.heightCm);
   const tdee = calculateTDEE(bmr, input.activityLevel);
   const proteinWeight = input.targetWeightKg ?? input.weightKg;
-  const proteinTarget = calculateProteinTarget(proteinWeight, input.fitnessGoal);
-  const dailyCalorieTarget = calculateTargetCalories(tdee, input.fitnessGoal);
+  const proteinTarget = calculateProteinTarget(proteinWeight, goal);
+  const dailyCalorieTarget = calculateTargetCalories(tdee, goal);
 
   return { bmi, bmr, tdee, proteinTarget, dailyCalorieTarget };
 }

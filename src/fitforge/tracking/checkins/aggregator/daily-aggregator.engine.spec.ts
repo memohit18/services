@@ -30,6 +30,18 @@ describe('aggregateDailyCheckin', () => {
     expect(result.dietPlanId).toBe('diet-1');
   });
 
+  it('gives no workout credit for a running or unfinished session', () => {
+    const result = aggregateDailyCheckin({
+      mealLogs: [],
+      hydrationLogs: [],
+      workoutSessions: [{ status: 'partial' }, { status: 'in_progress' }],
+      progressLogs: [],
+      dietPlanId: null,
+      workoutPlanId: null,
+    });
+    expect(result.workoutCompleted).toBe(false);
+  });
+
   it('marks workout incomplete when only skipped sessions exist', () => {
     const result = aggregateDailyCheckin({
       mealLogs: [],

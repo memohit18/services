@@ -10,6 +10,7 @@ import { paginatedResponse } from '../../../../common/utils/api-response';
 import {
   calculateEstimatedWeeks,
   calculateFitnessMetrics,
+  resolveEffectiveGoal,
 } from '../../../shared/utils/fitness-calculator';
 import { FitnessProfileService } from '../../../onboarding/fitness-profile/services/fitness-profile.service';
 import {
@@ -62,7 +63,7 @@ export class TransformationService {
     const estimatedWeeks = calculateEstimatedWeeks(
       profile.weightKg,
       targetWeightKg,
-      profile.fitnessGoal,
+      resolveEffectiveGoal(profile),
     );
 
     await this.repository.archivePreviousActive(userId);

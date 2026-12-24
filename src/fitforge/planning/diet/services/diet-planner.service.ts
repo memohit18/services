@@ -32,6 +32,7 @@ const GOAL_PHASE_LABELS: Record<string, string> = {
   muscle_gain: 'HYPERTROPHY FOCUS',
   fat_loss: 'FAT LOSS FOCUS',
   recomposition: 'RECOMPOSITION FOCUS',
+  lean_bulk: 'LEAN BULK FOCUS',
   maintenance: 'MAINTENANCE',
 };
 
@@ -42,6 +43,8 @@ const GOAL_STATUS_MESSAGES: Record<string, string> = {
     'Current protocol prioritizes sustainable fat loss while preserving muscle. AI is monitoring calorie deficit and adherence.',
   recomposition:
     'Current protocol balances fat loss and muscle gain. AI is monitoring body composition signals and recovery.',
+  lean_bulk:
+    'Current protocol adds a small calorie surplus to gain weight steadily. AI is monitoring intake and training consistency.',
   maintenance:
     'Current protocol maintains your physique. AI is monitoring consistency and macro balance.',
 };
@@ -146,8 +149,8 @@ export class DietPlannerService {
         mealPlanId: mealPlan?.id ?? null,
         version: dietPlan.version,
         label: `Diet Planner V${dietPlan.version}`,
-        phase: buildPhaseLabel(dietPlan, profile?.fitnessGoal),
-        statusMessage: buildStatusMessage(profile?.fitnessGoal),
+        phase: buildPhaseLabel(dietPlan, planGoal(dietPlan, profile)),
+        statusMessage: buildStatusMessage(planGoal(dietPlan, profile)),
         goal: dietPlan.goal ?? profile?.fitnessGoal ?? null,
       },
       targets: {
@@ -557,6 +560,15 @@ function buildCoachInsight(input: {
     actionable: false,
     suggestedAction: null,
   };
+}
+
+/** Older plans stored the AI's wording ("Fat Loss"), so normalise before lookup. */
+function planGoal(
+  dietPlan: DietPlan,
+  profile?: { fitnessGoal: string } | null,
+) {
+  const key = dietPlan.goal?.trim().toLowerCase().replace(/\s+/g, '_');
+  return key && key in GOAL_PHASE_LABELS ? key : profile?.fitnessGoal;
 }
 
 function buildPhaseLabel(dietPlan: DietPlan, fitnessGoal?: string | null) {

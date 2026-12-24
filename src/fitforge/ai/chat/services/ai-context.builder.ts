@@ -360,9 +360,7 @@ export class AIContextBuilder {
         exercisesCompleted,
         exercisesSkipped,
         setsLogged,
-        workoutCompletedToday: sessions.some(
-          (s) => s.status === 'completed' || s.status === 'partial',
-        ),
+        workoutCompletedToday: sessions.some((s) => s.status === 'completed'),
       };
     } catch {
       return {

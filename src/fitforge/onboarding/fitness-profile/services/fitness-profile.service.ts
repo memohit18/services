@@ -174,6 +174,7 @@ export class FitnessProfileService {
       gender: profile.gender,
       activityLevel: profile.activityLevel,
       fitnessGoal: profile.fitnessGoal,
+      targetWeightKg: profile.targetWeightKg ?? undefined,
     });
   }
 

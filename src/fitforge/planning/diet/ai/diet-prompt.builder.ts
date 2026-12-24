@@ -19,6 +19,7 @@ export type DietPromptContext = {
   estimatedWeeks: number | null;
   favoriteFoods: string[];
   restrictedFoods: string[];
+  allergies: string | null;
   availableFoods: string[];
   budget: string;
   cuisine: string;
@@ -58,6 +59,7 @@ User context:
 - Meal timing: ${ctx.mealTiming ?? 'flexible'}
 - Favorite foods: ${ctx.favoriteFoods.join(', ') || 'none'}
 - Restricted foods (NEVER use): ${ctx.restrictedFoods.join(', ') || 'none'}
+- Allergies (NEVER use any food containing these): ${ctx.allergies?.trim() || 'none'}
 - Available foods (prefer): ${ctx.availableFoods.join(', ') || 'any from catalog'}
 
 Allowed food catalog (use ONLY these exact foodName values):
@@ -89,7 +91,7 @@ Rules:
 - meals must cover days 1..${ctx.days}.
 - Each day must include mealType values appropriate for ${ctx.mealsPerDay} meals/day from: breakfast, lunch, snack, dinner.
 - Prefer favorites and available foods.
-- Never include restricted foods.
+- Never include restricted foods or foods containing the user's allergies.
 - foodName MUST match the catalog exactly (case-insensitive match is ok).
 - quantity is servings relative to the catalog portion shown in brackets (e.g. Milk portion 240 ml → quantity 1 means 240 ml; quantity 1.5 means 360 ml).
 - Prefer realistic portions (typically quantity between 0.5 and 2).`;
