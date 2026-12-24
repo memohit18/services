@@ -7,6 +7,7 @@ import {
   maxDaysSoFar,
   MAX_GROUP_SERVINGS_PER_DAY,
   missingMealParts,
+  suitsMeal,
   type FoodRule,
 } from './food-rules';
 
@@ -70,13 +71,14 @@ const missingParts = (items: Item[]) =>
     0,
   );
 
-/** Foods served too often this week, and second staples at breakfast. */
-function repetition(items: Item[], overused: Set<string>): number {
+/** Foods served too often or at the wrong meal, and second staples at breakfast. */
+function awkwardFoods(items: Item[], overused: Set<string>): number {
   const staples = items.filter(
     ({ mealType, food }) => mealType === 'breakfast' && isStaple(food.rule),
   ).length;
   return (
     items.filter(({ food }) => overused.has(food.key)).length +
+    items.filter((item) => isMisplaced(item, items)).length +
     Math.max(0, staples - 1)
   );
 }
@@ -127,7 +129,7 @@ function cost(
     2 * gap('carbs') ** 2 +
     3 * Math.max(0, fibre / maxFibre(target.calories) - 0.9) ** 2 +
     lopsided +
-    0.05 * repetition(items, overused) +
+    0.05 * awkwardFoods(items, overused) +
     // Prefer foods the plan already serves at this meal (no rice at snack time).
     0.003 * unusual +
     // Prefer changing a portion over adding another food.
@@ -156,6 +158,26 @@ function room(items: Item[], mealType: MealType, food: Food, except?: Item) {
   );
 }
 
+const isMisplaced = (item: Item, items: Item[]) =>
+  !suitsMeal(
+    item.food,
+    item.mealType,
+    items
+      .filter((other) => other !== item && other.mealType === item.mealType)
+      .map((other) => other.food),
+  );
+
+/** Drops foods that do not suit their meal, but never a meal's last food. */
+const dropMisplaced = (items: Item[]) =>
+  items.reduce(
+    (kept, item) =>
+      isMisplaced(item, kept) &&
+      kept.some((other) => other !== item && other.mealType === item.mealType)
+        ? kept.filter((other) => other !== item)
+        : kept,
+    items,
+  );
+
 /** Merges repeats and brings the model's portions within each food's limits. */
 function withinLimits(items: Item[]): Item[] {
   const merged: Item[] = [];
@@ -173,6 +195,11 @@ function withinLimits(items: Item[]): Item[] {
     if (quantity < step) continue;
     if (existing) existing.quantity = quantity;
     else merged.push({ ...item, quantity });
+  }
+  // A meal whose foods are all over their limits keeps one, to be swapped.
+  for (const item of items) {
+    if (merged.some((other) => other.mealType === item.mealType)) continue;
+    merged.push({ ...item, quantity: item.food.rule.step });
   }
   return merged;
 }
@@ -347,7 +374,7 @@ export function balancePlan(
       const improve = (items: Item[], choices: Food[]) =>
         balanceDay(items, choices.filter(usable), target, usual, avoid);
       const items = improve(start, pool);
-      return meetsTargets(items, target) && !repetition(items, avoid)
+      return meetsTargets(items, target) && !awkwardFoods(items, avoid)
         ? items
         : improve(items, allowed);
     };
@@ -387,9 +414,11 @@ export function balancePlan(
         )
         .map(({ key }) => key),
     );
-    let start: Item[] = planned
-      .filter((item) => item.dayNumber === dayNumber)
-      .map(({ mealType, food, quantity }) => ({ mealType, food, quantity }));
+    let start = dropMisplaced(
+      planned
+        .filter((item) => item.dayNumber === dayNumber)
+        .map(({ mealType, food, quantity }) => ({ mealType, food, quantity })),
+    );
     if (startMenus.has(menuOf(start))) {
       start.forEach((_, i) => {
         start = swapSimilar(start, i, allowed, used);

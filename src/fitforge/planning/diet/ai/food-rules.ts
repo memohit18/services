@@ -6,6 +6,7 @@ export type FoodGroup =
   | 'dairy'
   | 'fruit'
   | 'nut'
+  | 'spread'
   | 'starch'
   | 'sabzi';
 
@@ -54,14 +55,14 @@ const RULES: Record<string, FoodRule> = {
   apple: rule('fruit', 1, 1, 1, 4.4),
   guava: rule('fruit', 1, 2, 2, 5.4),
   peanuts: rule('nut', 0.5, 1, 1.5, 2.5),
-  'peanut butter': rule('nut', 1, 2, 2, 0.8),
+  'peanut butter': rule('spread', 1, 2, 2, 0.8),
   almonds: rule('nut', 1, 1, 2, 1.6),
   ghee: rule(undefined, 1, 1, 2),
   potato: rule('starch', 0.5, 2, 2, 2.7),
   'sweet potato': rule('starch', 0.5, 2, 2, 3.8),
-  'palak sabzi': rule('sabzi', 0.5, 2, 2, 2.4),
-  'gobhi sabzi': rule('sabzi', 0.5, 2, 2, 2.3),
-  'bhindi sabzi': rule('sabzi', 0.5, 2, 2, 2.5),
+  'palak sabzi': rule('sabzi', 1, 2, 2, 2.4),
+  'gobhi sabzi': rule('sabzi', 1, 2, 2, 2.3),
+  'bhindi sabzi': rule('sabzi', 1, 2, 2, 2.5),
   salad: rule(undefined, 1, 1, 1, 0.5),
 };
 
@@ -99,6 +100,7 @@ const GROUP_MEALS: Partial<Record<FoodGroup, string[]>> = {
   protein: ['lunch', 'dinner'],
   fruit: ['breakfast', 'snack'],
   nut: ['breakfast', 'snack'],
+  spread: ['snack'],
 };
 /** Only one of these per meal: not two dals or poha with upma. */
 const ONE_PER_MEAL: FoodGroup[] = ['breakfast', 'pulse', 'sabzi', 'protein'];
@@ -120,6 +122,27 @@ export function canJoinMeal(
   );
 }
 
+type NamedRule = { key: string; rule: FoodRule };
+
+/**
+ * Whether a food the model chose may stay in its meal: no dal or soya at
+ * breakfast. Roti, paneer, and peanut butter on bread are fine there, although
+ * the balancer never adds them itself.
+ */
+export function suitsMeal(
+  { key, rule }: NamedRule,
+  mealType: string,
+  others: NamedRule[],
+): boolean {
+  const meals = rule.group && GROUP_MEALS[rule.group];
+  if (!meals || meals.includes(mealType)) return true;
+  if (mealType !== 'breakfast') return false;
+  if (key === 'peanut butter') {
+    return others.some((other) => /bread|roti/.test(other.key));
+  }
+  return key === 'roti' || key === 'paneer';
+}
+
 const MAIN_MEALS = ['lunch', 'dinner'];
 
 type MealPart = 'grain' | 'protein' | 'vegetable';
@@ -133,10 +156,7 @@ function mealPart(key: string, { group }: FoodRule): MealPart | null {
 }
 
 /** Lunch and dinner need a grain, a protein or dal, and a vegetable. */
-export function missingMealParts(
-  mealType: string,
-  foods: { key: string; rule: FoodRule }[],
-): number {
+export function missingMealParts(mealType: string, foods: NamedRule[]): number {
   if (!MAIN_MEALS.includes(mealType)) return 0;
   const parts = new Set(foods.map(({ key, rule }) => mealPart(key, rule)));
   parts.delete(null);

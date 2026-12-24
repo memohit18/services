@@ -175,4 +175,57 @@ describe('balancePlan', () => {
       }
     }
   });
+
+  it('removes foods that do not suit breakfast', () => {
+    const odd = WEEK.flatMap((meal) =>
+      meal.foodName === 'Poha'
+        ? [
+            meal,
+            { ...meal, foodName: 'Rajma' },
+            { ...meal, foodName: 'Chicken Breast' },
+          ]
+        : [meal],
+    );
+    for (const { meals } of balancePlan(odd, CATALOG, TARGET)) {
+      const breakfast = meals.filter((meal) => meal.mealType === 'breakfast');
+      expect(breakfast.map((meal) => meal.foodName).join()).not.toMatch(
+        /Rajma|Dal|Chicken|Fish/,
+      );
+    }
+  });
+
+  it('serves at least a full portion of sabzi', () => {
+    const small = WEEK.map((meal) => ({
+      ...meal,
+      quantity: /Sabzi/.test(meal.foodName) ? 0.5 : meal.quantity,
+    }));
+    const sabzi = balancePlan(small, CATALOG, TARGET)
+      .flatMap(({ meals }) => meals)
+      .filter((meal) => /Sabzi/.test(meal.foodName));
+    expect(sabzi.length).toBeGreaterThan(0);
+    for (const { quantity } of sabzi)
+      expect(quantity).toBeGreaterThanOrEqual(1);
+  });
+
+  it('never loses a meal when its foods are over their daily limits', () => {
+    const crowded = WEEK.flatMap((meal) => {
+      if (meal.mealType === 'dinner') return [];
+      return meal.foodName === 'Roti'
+        ? [
+            meal,
+            { ...meal, foodName: 'Palak Sabzi', quantity: 4 },
+            {
+              ...meal,
+              mealType: 'dinner' as const,
+              foodName: 'Palak Sabzi',
+              quantity: 2,
+            },
+          ]
+        : [meal];
+    });
+    for (const { meals } of balancePlan(crowded, CATALOG, TARGET)) {
+      const dinner = meals.filter((meal) => meal.mealType === 'dinner');
+      expect(dinner.length).toBeGreaterThanOrEqual(3);
+    }
+  });
 });
