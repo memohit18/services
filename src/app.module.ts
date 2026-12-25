@@ -22,6 +22,7 @@ import { JobAgentModule } from './job-agent/job-agent.module';
 import { OutreachModule } from './outreach/outreach.module';
 import { PermissionsModule } from './permissions/permissions.module';
 import { QueueModule } from './queue/queue.module';
+import { TodosModule } from './todos/todos.module';
 import configuration from './config/configuration';
 
 @Module({
@@ -52,6 +53,7 @@ import configuration from './config/configuration';
     AgentsModule,
     DesignModule,
     PermissionsModule,
+    TodosModule,
     FitforgeModule,
   ],
 })
