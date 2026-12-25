@@ -109,6 +109,29 @@ export class FitnessProfileService {
     return profile;
   }
 
+  /** Deletes everything the user logged; the profile and plans stay. */
+  async clearLogs(userId: string) {
+    const where = { userId };
+    const [sets, workouts, meals, water, progress, days] =
+      await this.prisma.$transaction([
+        this.prisma.workoutLog.deleteMany({ where }),
+        this.prisma.workoutSessionLog.deleteMany({ where }),
+        this.prisma.mealLog.deleteMany({ where }),
+        this.prisma.hydrationLog.deleteMany({ where }),
+        this.prisma.progressLog.deleteMany({ where }),
+        this.prisma.dailyCheckin.deleteMany({ where }),
+      ]);
+    await this.redis.clearUserFitForgeCache(userId);
+    return {
+      sets: sets.count,
+      workouts: workouts.count,
+      meals: meals.count,
+      water: water.count,
+      progress: progress.count,
+      days: days.count,
+    };
+  }
+
   async deleteByUserId(userId: string) {
     const existing = await this.prisma.userFitnessProfile.findUnique({
       where: { userId },

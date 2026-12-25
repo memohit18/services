@@ -144,6 +144,20 @@ export class FitnessController {
       );
   }
 
+  @Delete('logs')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Permanently delete the signed-in user logs (workouts, meals, water, progress entries, daily records); the profile and plans stay',
+  })
+  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
+  clearLogs(@CurrentUser() user: CurrentUserPayload) {
+    return this.fitnessApiService
+      .clearLogs(user.userId)
+      .then((data) => successResponse(data, 'Fitness logs deleted'));
+  }
+
   @Delete('profile')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({

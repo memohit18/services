@@ -150,6 +150,10 @@ export class FitnessApiService {
     return this.buildProfileResponse(userId, profile);
   }
 
+  async clearLogs(userId: string) {
+    return this.fitnessProfileService.clearLogs(userId);
+  }
+
   async deleteProfile(userId: string) {
     return this.fitnessProfileService.deleteByUserId(userId);
   }
