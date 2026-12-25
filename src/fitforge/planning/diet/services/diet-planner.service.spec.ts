@@ -160,7 +160,11 @@ describe('DietPlannerService dashboard', () => {
       { getForPlanner: jest.fn().mockResolvedValue(null) } as never,
     );
 
-    const { coachInsight, swapSuggestion } = await service.getDashboard('u1');
+    const { coachInsight, swapSuggestion, plan } =
+      await service.getDashboard('u1');
+    expect(plan.targetNote).toMatch(
+      /10 g of protein.*target is.*90 g of protein/,
+    );
     expect(coachInsight?.message).toContain('adding tofu or chana as a side');
     expect(swapSuggestion?.suggested.name).toBe('Chana');
     expect(findPreferences).toHaveBeenCalledWith(

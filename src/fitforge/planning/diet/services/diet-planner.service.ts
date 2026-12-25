@@ -23,6 +23,7 @@ import {
   GroceryService,
   resolveFoodImageUrl,
 } from '../../grocery/services/grocery.service';
+import { targetNote } from '../ai/target-gap';
 import { MealPlansService } from '../../meal-plans/services/meal-plans.service';
 import {
   formatFoodAmountLine,
@@ -155,6 +156,12 @@ export class DietPlannerService {
 
     const caloriesTarget = dietPlan.caloriesTarget ?? 0;
     const proteinTarget = dietPlan.proteinTarget ?? 0;
+    const targets = {
+      calories: caloriesTarget,
+      protein: proteinTarget,
+      carbs: dietPlan.carbsTarget ?? 0,
+      fats: dietPlan.fatsTarget ?? 0,
+    };
 
     const [swapSuggestion, groceryList] = await Promise.all([
       this.buildSwapSuggestion(meals, profile, blockedFoods),
@@ -184,13 +191,9 @@ export class DietPlannerService {
         phase: buildPhaseLabel(dietPlan, planGoal(dietPlan, profile)),
         statusMessage: buildStatusMessage(planGoal(dietPlan, profile)),
         goal: dietPlan.goal ?? profile?.fitnessGoal ?? null,
+        targetNote: targetNote(mealPlan?.items ?? [], targets),
       },
-      targets: {
-        calories: caloriesTarget,
-        protein: proteinTarget,
-        carbs: dietPlan.carbsTarget ?? 0,
-        fats: dietPlan.fatsTarget ?? 0,
-      },
+      targets,
       progress: {
         calories: {
           consumed: caloriesConsumed,

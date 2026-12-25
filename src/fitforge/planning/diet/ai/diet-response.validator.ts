@@ -5,6 +5,7 @@ import {
 } from './diet-response.schema';
 import { nameMatchesRestriction } from '../../../shared/utils/allergies';
 import { balancePlan, type FoodMacros } from './meal-balancer';
+import { distance, isCloseEnough, missedTargets } from './target-gap';
 
 export type DietValidationContext = {
   engineCalories: number;
@@ -21,9 +22,21 @@ export type DietValidationContext = {
   mealsPerDay?: number;
 };
 
-const CALORIE_TOLERANCE = 0.1;
-const MIN_PROTEIN_SHARE = 0.9;
-const CARBS_FATS_TOLERANCE = 0.2;
+export type ClosestPlan = {
+  response: AiDietResponse;
+  /** Distance from the targets, to compare plans. Lower is better. */
+  distance: number;
+};
+
+/** The meals miss the targets. `closest` is set when they are still usable. */
+export class TargetsMissedError extends BadRequestException {
+  constructor(
+    message: string,
+    readonly closest: ClosestPlan | null,
+  ) {
+    super(message);
+  }
+}
 
 @Injectable()
 export class DietResponseValidator {
@@ -74,21 +87,7 @@ export class DietResponseValidator {
     const days = balancePlan(data.meals, foods, target, {
       onlyPlannedFoods: ctx.onlyPlannedFoods,
     });
-    for (const { dayNumber, total } of days) {
-      const gap = (key: 'calories' | 'carbs' | 'fats') =>
-        Math.abs(total[key] - target[key]) / Math.max(1, target[key]);
-      if (
-        gap('calories') > CALORIE_TOLERANCE ||
-        total.protein < target.protein * MIN_PROTEIN_SHARE ||
-        gap('carbs') > CARBS_FATS_TOLERANCE ||
-        gap('fats') > CARBS_FATS_TOLERANCE
-      ) {
-        throw new BadRequestException(
-          `Day ${dayNumber} meals add up to ${describe(total)}; the target is ${describe(target)}. Use more varied foods`,
-        );
-      }
-    }
-    return {
+    const response: AiDietResponse = {
       ...data,
       dailyCalories: Math.round(target.calories),
       dailyProtein: target.protein,
@@ -96,6 +95,25 @@ export class DietResponseValidator {
       dailyFats: target.fats,
       meals: days.flatMap((day) => day.meals),
     };
+    const missed = days.find(
+      ({ total }) => missedTargets(total, target).length > 0,
+    );
+    if (missed) {
+      const usable = days.every(({ total }) => isCloseEnough(total, target));
+      throw new TargetsMissedError(
+        `Day ${missed.dayNumber} meals add up to ${describe(missed.total)}; the target is ${describe(target)}. Use more varied foods`,
+        usable
+          ? {
+              response,
+              distance: days.reduce(
+                (sum, { total }) => sum + distance(total, target),
+                0,
+              ),
+            }
+          : null,
+      );
+    }
+    return response;
   }
 
   private assertMacros(data: AiDietResponse, ctx: DietValidationContext) {
@@ -117,7 +135,8 @@ export class DietResponseValidator {
 
     const macroKcal =
       data.dailyProtein * 4 + data.dailyCarbs * 4 + data.dailyFats * 9;
-    const macroDrift = Math.abs(macroKcal - data.dailyCalories) / data.dailyCalories;
+    const macroDrift =
+      Math.abs(macroKcal - data.dailyCalories) / data.dailyCalories;
     if (macroDrift > 0.2) {
       throw new BadRequestException(
         `AI macros (${Math.round(macroKcal)} kcal) do not match dailyCalories ${data.dailyCalories}`,
