@@ -15,7 +15,9 @@ describe('FoodsService', () => {
     rebuildActiveFromAvailableFoods: jest.fn().mockResolvedValue(null),
   } as unknown as MealPlansService;
 
-  const service = new FoodsService(foodsRepository, mealPlansService);
+  const service = new FoodsService(foodsRepository, mealPlansService, {
+    keepCopy: jest.fn(),
+  } as never);
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -114,8 +116,8 @@ describe('FoodsService', () => {
       removedMealPlanItems: 2,
       mealPlansQueuedForRebuild: 1,
     });
-    expect(mealPlansService.rebuildActiveFromAvailableFoods).toHaveBeenCalledWith(
-      'user-a',
-    );
+    expect(
+      mealPlansService.rebuildActiveFromAvailableFoods,
+    ).toHaveBeenCalledWith('user-a');
   });
 });

@@ -26,6 +26,8 @@ import {
 import { targetNote } from '../ai/target-gap';
 import { MealPlansService } from '../../meal-plans/services/meal-plans.service';
 import {
+  foodMacros,
+  type FoodMacros,
   formatFoodAmountLine,
   toMealAmountView,
 } from '../../../shared/utils/food-amount.util';
@@ -134,21 +136,37 @@ export class DietPlannerService {
       ? mealPlan.items.filter((item) => item.dayNumber === dayNumber)
       : [];
 
-    const mealLogs = todayItems.length
-      ? await this.prisma.mealLog.findMany({
-          where: {
-            userId,
-            mealPlanItemId: { in: todayItems.map((item) => item.id) },
-            consumedAt: { gte: start, lt: end },
-          },
-          include: { mealPlanItem: true },
-        })
-      : [];
+    const eatenToday = await this.prisma.mealLog.findMany({
+      where: {
+        userId,
+        consumedAt: { gte: start, lt: end },
+        OR: [
+          { mealPlanItemId: { in: todayItems.map((item) => item.id) } },
+          // Food eaten on top of the plan.
+          { mealPlanItemId: null, mealType: { not: null } },
+        ],
+      },
+      include: { replacementFood: true, originalFood: true },
+    });
+    const logsByItemId = new Map(
+      eatenToday.flatMap((log) =>
+        log.mealPlanItemId ? [[log.mealPlanItemId, log] as const] : [],
+      ),
+    );
+    const extras = eatenToday.flatMap((log) =>
+      !log.mealPlanItemId && log.originalFood
+        ? [foodMacros(log.originalFood, log.consumedQuantity ?? 1)]
+        : [],
+    );
+    const meals = buildMealSlots(
+      todayItems.map((item) =>
+        withReplacement(item, logsByItemId.get(item.id)),
+      ),
+      logsByItemId,
+      hasWorkoutPlan,
+    );
 
-    const logsByItemId = new Map(mealLogs.map((log) => [log.mealPlanItemId!, log]));
-    const meals = buildMealSlots(todayItems, logsByItemId, hasWorkoutPlan);
-
-    const consumedFromMeals = sumConsumedMacros(meals);
+    const consumedFromMeals = sumConsumedMacros(meals, extras);
     const caloriesConsumed =
       todayCheckin?.caloriesConsumed ?? consumedFromMeals.calories;
     const proteinConsumed =
@@ -495,18 +513,42 @@ function resolveMealTag(
   return 'BALANCED';
 }
 
-function sumConsumedMacros(meals: ReturnType<typeof buildMealSlots>) {
-  return meals
-    .filter((m) => m.status === 'completed' || m.status === 'partial')
-    .reduce(
-      (acc, meal) => ({
-        calories: acc.calories + meal.macros.calories,
-        protein: acc.protein + meal.macros.protein,
-        carbs: acc.carbs + meal.macros.carbs,
-        fats: acc.fats + meal.macros.fats,
-      }),
-      { calories: 0, protein: 0, carbs: 0, fats: 0 },
+/** The planned item, showing the food that was eaten in its place. */
+function withReplacement(
+  item: MealItemWithFood,
+  log?: { replacementFood: FoodMaster | null; consumedQuantity: number | null },
+): MealItemWithFood {
+  const food = log?.replacementFood;
+  if (!food) return item;
+  const quantity = log.consumedQuantity ?? 1;
+  return {
+    ...item,
+    ...foodMacros(food, quantity),
+    food,
+    foodId: food.id,
+    quantity,
+  };
+}
+
+/** Foods that were eaten: skipped and pending ones do not count. */
+function sumConsumedMacros(
+  meals: ReturnType<typeof buildMealSlots>,
+  extras: FoodMacros[],
+): FoodMacros {
+  const eaten = meals
+    .flatMap((meal) => meal.items)
+    .filter((item) =>
+      ['completed', 'partial', 'replaced'].includes(item.logStatus),
     );
+  return [...eaten, ...extras].reduce<FoodMacros>(
+    (acc, food) => ({
+      calories: acc.calories + food.calories,
+      protein: acc.protein + food.protein,
+      carbs: acc.carbs + food.carbs,
+      fats: acc.fats + food.fats,
+    }),
+    { calories: 0, protein: 0, carbs: 0, fats: 0 },
+  );
 }
 
 function buildVitals(

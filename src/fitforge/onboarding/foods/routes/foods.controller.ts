@@ -22,17 +22,23 @@ import { RolesGuard } from '../../../../common/guards/roles.guard';
 import { successResponse } from '../../../../common/utils/api-response';
 import { CreateCustomFoodDto } from '../dto/create-custom-food.dto';
 import { CreateFoodDto } from '../dto/create-food.dto';
-import { EstimateFoodNutritionDto } from '../dto/estimate-food-nutrition.dto';
 import { FoodResponseDto } from '../dto/food-response.dto';
+import { FindFoodPhotosDto, LookUpFoodDto } from '../dto/look-up-food.dto';
 import { ListFoodsQueryDto } from '../dto/list-foods-query.dto';
 import { UpdateFoodDto } from '../dto/update-food.dto';
+import { FoodLookupService } from '../services/food-lookup.service';
+import { FoodPhotosService } from '../services/food-photos.service';
 import { FoodsService } from '../services/foods.service';
 
 @ApiTags('Foods')
 @ApiBearerAuth()
 @Controller('foods')
 export class FoodsController {
-  constructor(private readonly foodsService: FoodsService) {}
+  constructor(
+    private readonly foodsService: FoodsService,
+    private readonly lookup: FoodLookupService,
+    private readonly photos: FoodPhotosService,
+  ) {}
 
   @Get('categories')
   @ApiOperation({ summary: 'List food categories' })
@@ -42,18 +48,23 @@ export class FoodsController {
       .then((data) => successResponse(data, 'Food categories retrieved'));
   }
 
-  @Post('estimate-nutrition')
+  @Post('look-up')
   @ApiOperation({
     summary:
-      'Estimate calories/macros for a free-text food description (user confirms before save)',
+      'Find what was eaten in the food list, or estimate it with AI. Saves nothing.',
   })
-  estimateNutrition(
-    @CurrentUser() user: CurrentUserPayload,
-    @Body() dto: EstimateFoodNutritionDto,
-  ) {
-    return this.foodsService
-      .estimateNutrition(user.userId, dto)
-      .then((data) => successResponse(data, 'Nutrition estimate ready'));
+  lookUp(@CurrentUser() user: CurrentUserPayload, @Body() dto: LookUpFoodDto) {
+    return this.lookup
+      .lookUp(user.userId, dto.text)
+      .then((data) => successResponse(data, 'Food worked out'));
+  }
+
+  @Get('photos')
+  @ApiOperation({ summary: 'Free photos of a dish, best first' })
+  findPhotos(@Query() query: FindFoodPhotosDto) {
+    return this.photos
+      .find(query.name)
+      .then((data) => successResponse(data, 'Food photos found'));
   }
 
   @Post('custom')
@@ -82,10 +93,7 @@ export class FoodsController {
   @Get(':id')
   @ApiOperation({ summary: 'Get food by ID' })
   @ApiResponse({ status: 200, type: FoodResponseDto })
-  findOne(
-    @CurrentUser() user: CurrentUserPayload,
-    @Param('id') id: string,
-  ) {
+  findOne(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
     return this.foodsService
       .findById(id, user.userId)
       .then((data) => successResponse(data, 'Food retrieved'));
@@ -116,10 +124,7 @@ export class FoodsController {
   })
   @ApiResponse({ status: 200 })
   @ApiResponse({ status: 403, description: 'Not allowed' })
-  remove(
-    @CurrentUser() user: CurrentUserPayload,
-    @Param('id') id: string,
-  ) {
+  remove(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
     return this.foodsService
       .remove(user.userId, user.role, id)
       .then((data) => successResponse(data, 'Food deleted'));

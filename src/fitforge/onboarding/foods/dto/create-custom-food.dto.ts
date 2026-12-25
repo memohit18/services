@@ -6,10 +6,14 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  MaxLength,
   Min,
   MinLength,
 } from 'class-validator';
-import { DIET_TYPES, FOOD_CATEGORIES } from '../../../../../db-schema/postgres/constants/fitforge-values';
+import {
+  DIET_TYPES,
+  FOOD_CATEGORIES,
+} from '../../../../../db-schema/postgres/constants/fitforge-values';
 import { transformFoodCategoryInput } from '../constants/food-category.normalizer';
 
 const DIET_TYPE_INPUT = [...DIET_TYPES, 'veg', 'non_veg'] as const;
@@ -87,4 +91,10 @@ export class CreateCustomFoodDto {
   @IsOptional()
   @IsString()
   imageUrl?: string;
+
+  @ApiPropertyOptional({ description: 'Credit of a photo from /foods/photos' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  imageCredit?: string;
 }

@@ -6,7 +6,12 @@ import { PrismaService } from '../../../../prisma/prisma.service';
 export class MealLogRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findTodayForItems(userId: string, itemIds: string[], dayStart: Date, dayEnd: Date) {
+  findTodayForItems(
+    userId: string,
+    itemIds: string[],
+    dayStart: Date,
+    dayEnd: Date,
+  ) {
     if (itemIds.length === 0) {
       return Promise.resolve([]);
     }
@@ -22,6 +27,38 @@ export class MealLogRepository {
       },
       orderBy: { createdAt: 'desc' },
     });
+  }
+
+  /** Food eaten on top of the plan that day. */
+  findExtras(userId: string, dayStart: Date, dayEnd: Date) {
+    return this.prisma.mealLog.findMany({
+      where: {
+        userId,
+        mealPlanItemId: null,
+        mealType: { not: null },
+        consumedAt: { gte: dayStart, lt: dayEnd },
+      },
+      include: { originalFood: true },
+      orderBy: { createdAt: 'asc' },
+    });
+  }
+
+  async deleteExtra(
+    userId: string,
+    id: string,
+    dayStart: Date,
+    dayEnd: Date,
+  ): Promise<boolean> {
+    const { count } = await this.prisma.mealLog.deleteMany({
+      where: {
+        id,
+        userId,
+        mealPlanItemId: null,
+        mealType: { not: null },
+        consumedAt: { gte: dayStart, lt: dayEnd },
+      },
+    });
+    return count > 0;
   }
 
   deleteTodayForItem(

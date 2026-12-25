@@ -40,6 +40,9 @@ export class FoodResponseDto {
   @ApiPropertyOptional()
   imageUrl?: string | null;
 
+  @ApiPropertyOptional()
+  imageCredit?: string | null;
+
   @ApiProperty()
   createdAt: Date;
 

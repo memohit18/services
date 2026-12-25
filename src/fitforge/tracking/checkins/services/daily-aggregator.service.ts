@@ -46,6 +46,8 @@ export class DailyAggregatorService {
           ],
         },
         select: {
+          id: true,
+          mealType: true,
           status: true,
           actualCalories: true,
           actualProtein: true,
@@ -75,12 +77,20 @@ export class DailyAggregatorService {
       findPlannedMeals(this.prisma, userId, checkInDate),
     ]);
 
+    // Food eaten on top of the plan joins its meal, so that logging a banana
+    // at breakfast does not complete the breakfast that is still pending.
+    const extras = mealLogs.flatMap(({ id, mealType, mealPlanItemId }) =>
+      mealType && !mealPlanItemId ? [{ id, mealType }] : [],
+    );
+    const extraIds = new Set(extras.map(({ id }) => id));
+
     const aggregated = aggregateDailyCheckin({
-      mealLogs: mealLogs.map(({ mealPlanItem, ...log }) => ({
+      mealLogs: mealLogs.map(({ id, mealPlanItem, mealType, ...log }) => ({
         ...log,
-        mealType: mealPlanItem?.mealType ?? 'other',
+        mealPlanItemId: extraIds.has(id) ? id : log.mealPlanItemId,
+        mealType: mealPlanItem?.mealType ?? mealType ?? 'other',
       })),
-      plannedMeals,
+      plannedMeals: [...plannedMeals, ...extras],
       hydrationLogs,
       workoutSessions,
       progressLogs,

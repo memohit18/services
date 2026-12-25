@@ -18,7 +18,7 @@ export class MealsController {
   @Post('log-eaten')
   @ApiOperation({
     summary:
-      'Log an off-plan meal you already ate (adds to today + marks completed; quantity scales macros)',
+      'Log food eaten on top of the plan, for today only (quantity scales macros)',
   })
   logEaten(
     @CurrentUser() user: CurrentUserPayload,
@@ -35,7 +35,9 @@ export class MealsController {
   }
 
   @Post(':mealId/complete')
-  @ApiOperation({ summary: 'Mark meal as completed (updates nutrition + daily score)' })
+  @ApiOperation({
+    summary: 'Mark meal as completed (updates nutrition + daily score)',
+  })
   complete(
     @CurrentUser() user: CurrentUserPayload,
     @Param('mealId') mealId: string,
@@ -66,7 +68,8 @@ export class MealsController {
 
   @Post(':mealId/undo')
   @ApiOperation({
-    summary: 'Undo today\'s ate, partial, or skip log and return the meal to pending',
+    summary:
+      "Undo today's ate, partial, or skip log and return the meal to pending",
   })
   undo(
     @CurrentUser() user: CurrentUserPayload,
@@ -90,7 +93,7 @@ export class MealsController {
 
   @Post(':mealId/replace')
   @ApiOperation({
-    summary: 'Replace meal food (±10% calories & protein)',
+    summary: 'Log a different food eaten today instead of the planned one',
   })
   replace(
     @CurrentUser() user: CurrentUserPayload,
@@ -98,10 +101,7 @@ export class MealsController {
     @Body() dto: ReplaceMealExecutionDto,
   ) {
     return this.mealTracking
-      .replace(user.userId, mealId, {
-        foodId: dto.foodId,
-        quantity: dto.quantity,
-      })
+      .replace(user.userId, mealId, dto)
       .then((data) => successResponse(data, 'Meal replaced'));
   }
 }

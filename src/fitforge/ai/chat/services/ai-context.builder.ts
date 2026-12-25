@@ -183,6 +183,7 @@ export class AIContextBuilder {
         include: {
           mealPlanItem: { include: { food: true } },
           replacementFood: true,
+          originalFood: true,
         },
         take: 20,
       }),
@@ -206,10 +207,11 @@ export class AIContextBuilder {
       }));
 
     const todayMeals: TodayMealSnapshot[] = todayMealLogs.map((log) => ({
-      mealType: log.mealPlanItem?.mealType ?? 'unknown',
+      mealType: log.mealPlanItem?.mealType ?? log.mealType ?? 'unknown',
       foodName:
         log.replacementFood?.name ??
         log.mealPlanItem?.food.name ??
+        log.originalFood?.name ??
         'Unknown food',
       status: log.status,
       calories: log.actualCalories ?? log.mealPlanItem?.calories ?? 0,

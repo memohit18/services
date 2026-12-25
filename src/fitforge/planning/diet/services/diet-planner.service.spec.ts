@@ -177,3 +177,73 @@ describe('DietPlannerService dashboard', () => {
     );
   });
 });
+
+describe('DietPlannerService totals', () => {
+  it('counts what was eaten: replacements and extras, not skipped foods', async () => {
+    const macros = (calories: number) => ({
+      calories,
+      protein: 10,
+      carbs: 100,
+      fats: 5,
+    });
+    const planned = (id: string) => ({
+      id,
+      dayNumber: 1,
+      mealType: 'breakfast',
+      foodId: id,
+      quantity: 1,
+      food: { id, name: id, ...macros(300) },
+      ...macros(300),
+    });
+    const none = jest.fn().mockResolvedValue(null);
+    const paratha = { id: 'p', name: 'Sattu Paratha', ...macros(250) };
+    const logs = [
+      {
+        mealPlanItemId: 'oats',
+        status: 'replaced',
+        consumedQuantity: 3,
+        replacementFood: paratha,
+      },
+      { mealPlanItemId: 'milk', status: 'skipped', replacementFood: null },
+      {
+        mealPlanItemId: null,
+        status: 'completed',
+        consumedQuantity: 1,
+        originalFood: { id: 'b', name: 'Banana', ...macros(100) },
+      },
+    ];
+    const service = new DietPlannerService(
+      {
+        userFitnessProfile: { findUnique: none },
+        transformationTarget: { findFirst: none },
+        dailyCheckin: { findUnique: none },
+        workoutPlan: { findFirst: none },
+        userFoodPreference: { findMany: jest.fn().mockResolvedValue([]) },
+        mealLog: { findMany: jest.fn().mockResolvedValue(logs) },
+        foodMaster: { findMany: jest.fn().mockResolvedValue([]) },
+      } as never,
+      {
+        getActive: jest.fn().mockResolvedValue({ id: 'd', version: 1 }),
+      } as never,
+      {
+        getActive: jest.fn().mockResolvedValue({
+          id: 'm',
+          startDate: new Date(),
+          items: Array.from({ length: 7 }, (_, day) =>
+            ['oats', 'milk'].map((id) => ({
+              ...planned(id),
+              dayNumber: day + 1,
+            })),
+          ).flat(),
+        }),
+      } as never,
+      {} as never,
+      { getForPlanner: jest.fn().mockResolvedValue(null) } as never,
+    );
+
+    const { progress, meals } = await service.getDashboard('u1');
+    expect(progress.calories.consumed).toBe(3 * 250 + 100);
+    expect(meals[0].status).toBe('completed');
+    expect(meals[0].description).toContain('Sattu Paratha');
+  });
+});

@@ -31,12 +31,15 @@ export type MealAmountView = {
 const LIQUID_NAME_RE =
   /(milk|lassi|buttermilk|smoothie|shake|juice|chai|coffee|tea|water|thandai|nimbu|jaljeera|aam panna|soup)/i;
 
-function normalizeUnit(unit: string | null | undefined): FoodServingUnit | null {
+function normalizeUnit(
+  unit: string | null | undefined,
+): FoodServingUnit | null {
   if (!unit) return null;
   const u = unit.trim().toLowerCase();
   if (u === 'g' || u === 'gram' || u === 'grams') return 'g';
   if (u === 'ml' || u === 'milliliter' || u === 'millilitre') return 'ml';
-  if (u === 'piece' || u === 'pieces' || u === 'pc' || u === 'pcs') return 'piece';
+  if (u === 'piece' || u === 'pieces' || u === 'pc' || u === 'pcs')
+    return 'piece';
   if (u === 'tbsp' || u === 'tablespoon') return 'tbsp';
   if (u === 'serving' || u === 'servings') return 'serving';
   return null;
@@ -100,7 +103,9 @@ function parseServingSize(servingSize: string | null | undefined): {
  * Resolve a food's base portion for display.
  * Prefers DB servingAmount/servingUnit, then parses servingSize, then heuristics.
  */
-export function resolveFoodServing(food: FoodServingInput): ResolvedFoodServing {
+export function resolveFoodServing(
+  food: FoodServingInput,
+): ResolvedFoodServing {
   const fromDbAmount = food.servingAmount;
   const fromDbUnit = normalizeUnit(food.servingUnit);
   if (
@@ -201,4 +206,22 @@ export function formatFoodAmountLine(
   amount: MealAmountView,
 ): string {
   return `${amount.amountLabel} ${foodName}`;
+}
+
+export type FoodMacros = {
+  calories: number;
+  protein: number;
+  carbs: number;
+  fats: number;
+};
+
+/** Nutrition of a number of servings. */
+export function foodMacros(food: FoodMacros, quantity: number): FoodMacros {
+  const round1 = (value: number) => Math.round(value * 10) / 10;
+  return {
+    calories: Math.round(food.calories * quantity),
+    protein: round1(food.protein * quantity),
+    carbs: round1(food.carbs * quantity),
+    fats: round1(food.fats * quantity),
+  };
 }

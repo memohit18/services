@@ -28,7 +28,7 @@ export class LogEatenMealDto {
   @Type(() => Number)
   @IsNumber()
   @Min(0.1)
-  @Max(10)
+  @Max(50)
   quantity!: number;
 
   @ApiPropertyOptional({ example: 'Late-night snack' })

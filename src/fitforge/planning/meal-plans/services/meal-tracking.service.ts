@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import type { FoodMaster } from '@prisma/client';
+import type { FoodMaster, MealLog } from '@prisma/client';
 import { MEAL_LOG_STATUSES } from '../../../../../db-schema/postgres/constants/fitforge-values';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import {
@@ -17,7 +17,10 @@ import {
   dayBounds,
   planDayNumber,
 } from '../../../shared/utils/calendar-day';
-import { toMealAmountView } from '../../../shared/utils/food-amount.util';
+import {
+  foodMacros,
+  toMealAmountView,
+} from '../../../shared/utils/food-amount.util';
 import { ReplaceMealDto } from '../dto/replace-meal.dto';
 import { MealItemRepository } from '../repositories/meal-item.repository';
 import { MealLogRepository } from '../repositories/meal-log.repository';
@@ -47,12 +50,15 @@ export class MealTrackingService {
 
     const dayNumber = planDayNumber(plan, date);
     const items = plan.items.filter((item) => item.dayNumber === dayNumber);
-    const logs = await this.mealLogRepository.findTodayForItems(
-      userId,
-      items.map((i) => i.id),
-      start,
-      end,
-    );
+    const [logs, extras] = await Promise.all([
+      this.mealLogRepository.findTodayForItems(
+        userId,
+        items.map((i) => i.id),
+        start,
+        end,
+      ),
+      this.mealLogRepository.findExtras(userId, start, end),
+    ]);
     const logByItem = new Map<string, (typeof logs)[number]>();
     for (const log of logs) {
       if (log.mealPlanItemId && !logByItem.has(log.mealPlanItemId)) {
@@ -64,51 +70,69 @@ export class MealTrackingService {
       date: date.toISOString().slice(0, 10),
       dayNumber,
       mealPlanId: plan.id,
-      meals: items.map((item) => {
-        const log = logByItem.get(item.id);
-        const logged =
-          log?.status === 'completed' ||
-          log?.status === 'replaced' ||
-          log?.status === 'partial';
-        const consumedQuantity = logged ? (log?.consumedQuantity ?? 1) : null;
-        const scale = consumedQuantity ?? 1;
-        const amount = toMealAmountView(item.food, item.quantity);
-        const consumedAmount =
-          consumedQuantity != null
-            ? toMealAmountView(item.food, item.quantity * consumedQuantity)
-            : null;
-        return {
-          id: item.id,
-          mealType: item.mealType,
-          foodId: item.foodId,
-          foodName: item.food.name,
-          quantity: item.quantity,
-          servingAmount: amount.servingAmount,
-          servingUnit: amount.servingUnit,
-          servingSize: amount.servingSize,
-          amount: amount.amount,
-          amountLabel: amount.amountLabel,
-          calories: item.calories,
-          protein: item.protein,
-          carbs: item.carbs,
-          fats: item.fats,
-          status: log?.status ?? 'pending',
-          consumedQuantity,
-          consumedAmount: consumedAmount?.amount ?? null,
-          consumedAmountLabel: consumedAmount?.amountLabel ?? null,
-          actualCalories: logged
-            ? (log?.actualCalories ?? Math.round(item.calories * scale))
-            : null,
-          actualProtein: logged
-            ? (log?.actualProtein ??
-              Math.round(item.protein * scale * 10) / 10)
-            : null,
-          logId: log?.id ?? null,
-          replacementFoodId: log?.replacementFoodId ?? null,
-          replacementFoodName: log?.replacementFood?.name ?? null,
-          originalFoodName: log?.originalFood?.name ?? null,
-        };
-      }),
+      meals: [
+        ...items.map((item) => {
+          const log = logByItem.get(item.id);
+          const logged =
+            log?.status === 'completed' ||
+            log?.status === 'replaced' ||
+            log?.status === 'partial';
+          const consumedQuantity = logged ? (log?.consumedQuantity ?? 1) : null;
+          const scale = consumedQuantity ?? 1;
+          const eaten =
+            log?.status === 'replaced' && log.replacementFood
+              ? eatenFood(log.replacementFood, scale)
+              : null;
+          const amount = toMealAmountView(item.food, item.quantity);
+          const consumedAmount =
+            consumedQuantity != null
+              ? toMealAmountView(item.food, item.quantity * consumedQuantity)
+              : null;
+          return {
+            id: item.id,
+            mealType: item.mealType,
+            foodId: item.foodId,
+            foodName: item.food.name,
+            quantity: item.quantity,
+            servingAmount: amount.servingAmount,
+            servingUnit: amount.servingUnit,
+            servingSize: amount.servingSize,
+            amount: amount.amount,
+            amountLabel: amount.amountLabel,
+            calories: item.calories,
+            protein: item.protein,
+            carbs: item.carbs,
+            fats: item.fats,
+            status: log?.status ?? 'pending',
+            consumedQuantity,
+            consumedAmount: consumedAmount?.amount ?? null,
+            consumedAmountLabel: consumedAmount?.amountLabel ?? null,
+            actualCalories: logged
+              ? (log?.actualCalories ?? Math.round(item.calories * scale))
+              : null,
+            actualProtein: logged
+              ? (log?.actualProtein ??
+                Math.round(item.protein * scale * 10) / 10)
+              : null,
+            actualCarbs: logged
+              ? (eaten?.carbs ?? round1(item.carbs * scale))
+              : null,
+            actualFats: logged
+              ? (eaten?.fats ?? round1(item.fats * scale))
+              : null,
+            imageUrl: item.food.imageUrl,
+            imageCredit: item.food.imageCredit,
+            /** What was eaten instead of the planned food. */
+            eaten,
+            isExtra: false,
+            logId: log?.id ?? null,
+            replacementFoodId: log?.replacementFoodId ?? null,
+            replacementFoodName: log?.replacementFood?.name ?? null,
+            originalFoodName: log?.originalFood?.name ?? null,
+          };
+        }),
+        ...extras.map((log) => toExtraMeal(log)),
+      ],
     };
   }
 
@@ -144,8 +168,8 @@ export class MealTrackingService {
         calories += meal.actualCalories ?? Math.round(meal.calories * scale);
         protein +=
           meal.actualProtein ?? Math.round(meal.protein * scale * 10) / 10;
-        carbs += Math.round(meal.carbs * scale * 10) / 10;
-        fats += Math.round(meal.fats * scale * 10) / 10;
+        carbs += meal.actualCarbs ?? round1(meal.carbs * scale);
+        fats += meal.actualFats ?? round1(meal.fats * scale);
       }
     }
 
@@ -182,11 +206,7 @@ export class MealTrackingService {
     };
   }
 
-  /**
-   * Add an off-plan meal the user already ate: create today's plan item with
-   * macros scaled by quantity, then mark it completed (consumedQuantity = 1
-   * so calories are not scaled twice).
-   */
+  /** Logs food eaten on top of the plan. It counts for today only. */
   async logEaten(
     userId: string,
     opts: {
@@ -196,49 +216,27 @@ export class MealTrackingService {
       notes?: string;
     },
   ) {
-    const quantity = Math.round(opts.quantity * 100) / 100;
-    if (!(quantity >= 0.1)) {
-      throw new BadRequestException('quantity must be at least 0.1');
-    }
-
     const plan = await this.mealPlanRepository.findActive(userId);
     if (!plan) {
       throw new NotFoundException('No active meal plan');
     }
 
-    const food = await this.prisma.foodMaster.findUnique({
-      where: { id: opts.foodId },
-    });
-    if (!food) {
-      throw new NotFoundException('Food not found');
-    }
-
-    const date = calendarDay();
-    const dayNumber = planDayNumber(plan, date);
-    const calories = Math.round(food.calories * quantity);
-    const protein = Math.round(food.protein * quantity * 10) / 10;
-    const carbs = Math.round(food.carbs * quantity * 10) / 10;
-    const fats = Math.round(food.fats * quantity * 10) / 10;
-
-    const item = await this.mealItemRepository.create({
-      mealPlan: { connect: { id: plan.id } },
-      food: { connect: { id: food.id } },
-      dayNumber,
+    const food = await this.findFood(userId, opts.foodId);
+    const eaten = eatenFood(food, opts.quantity);
+    const { dayStart } = this.todayBounds();
+    const log = await this.mealLogRepository.create({
+      user: { connect: { id: userId } },
+      originalFood: { connect: { id: food.id } },
       mealType: opts.mealType,
-      quantity,
-      calories,
-      protein,
-      carbs,
-      fats,
+      status: 'completed',
+      consumedQuantity: opts.quantity,
+      actualCalories: eaten.calories,
+      actualProtein: eaten.protein,
+      notes: opts.notes ?? null,
+      consumedAt: new Date(),
     });
-    await this.redis.del(FitForgeCacheKeys.activeMealPlan(userId));
-
-    // Item macros already include quantity; complete at 1 so nutrition summary
-    // does not scale carbs/fats again via consumedQuantity.
-    return this.complete(userId, item.id, {
-      consumedQuantity: 1,
-      notes: opts.notes,
-    });
+    await this.dailyAggregator.rebuildForDate(userId, dayStart);
+    return log;
   }
 
   async complete(
@@ -284,11 +282,21 @@ export class MealTrackingService {
       mealItemId,
       userId,
     );
+    const { dayStart, dayEnd } = this.todayBounds();
     if (!item) {
-      throw new NotFoundException('Meal plan item not found');
+      const removed = await this.mealLogRepository.deleteExtra(
+        userId,
+        mealItemId,
+        dayStart,
+        dayEnd,
+      );
+      if (!removed) {
+        throw new NotFoundException('Meal plan item not found');
+      }
+      await this.dailyAggregator.rebuildForDate(userId, dayStart);
+      return { mealPlanItemId: null, status: 'removed' };
     }
 
-    const { dayStart, dayEnd } = this.todayBounds();
     const existing = await this.mealLogRepository.findLatestForItemOnDay(
       userId,
       mealItemId,
@@ -323,18 +331,9 @@ export class MealTrackingService {
       throw new NotFoundException('Meal plan item not found');
     }
 
-    const replacement = await this.prisma.foodMaster.findUnique({
-      where: { id: dto.foodId },
-    });
-    if (!replacement) {
-      throw new NotFoundException('Replacement food not found');
-    }
-
+    const replacement = await this.findFood(userId, dto.foodId);
     const quantity = dto.quantity ?? 1;
-    this.assertMacroCompatible(item, replacement, quantity);
-
-    const calories = Math.round(replacement.calories * quantity);
-    const protein = Math.round(replacement.protein * quantity * 10) / 10;
+    const eaten = eatenFood(replacement, quantity);
 
     // Log-only for today — do not mutate MealPlanItem or the diet plan.
     const { dayStart, dayEnd } = this.todayBounds();
@@ -344,12 +343,16 @@ export class MealTrackingService {
       status: 'replaced',
       originalFoodId: item.foodId,
       replacementFoodId: replacement.id,
-      actualCalories: calories,
-      actualProtein: protein,
+      actualCalories: eaten.calories,
+      actualProtein: eaten.protein,
       consumedQuantity: quantity,
       dayStart,
       dayEnd,
     });
+
+    if (dto.skipRest) {
+      await this.skipRestOfMeal(userId, item, dayStart, dayEnd);
+    }
 
     await this.dailyAggregator.rebuildForDate(userId, dayStart);
     return log;
@@ -383,9 +386,7 @@ export class MealTrackingService {
       actualCalories:
         status === 'skipped' ? 0 : Math.round(item.calories * scale),
       actualProtein:
-        status === 'skipped'
-          ? 0
-          : Math.round(item.protein * scale * 10) / 10,
+        status === 'skipped' ? 0 : Math.round(item.protein * scale * 10) / 10,
       consumedQuantity: opts.consumedQuantity ?? null,
       notes: opts.notes ?? null,
       dayStart,
@@ -395,29 +396,125 @@ export class MealTrackingService {
     return log;
   }
 
-  private assertMacroCompatible(
-    item: { calories: number; protein: number },
-    food: FoodMaster,
-    quantity: number,
+  /** The other foods of that meal, unless they are logged already. */
+  private async skipRestOfMeal(
+    userId: string,
+    item: {
+      id: string;
+      mealPlanId: string;
+      dayNumber: number;
+      mealType: string;
+    },
+    dayStart: Date,
+    dayEnd: Date,
   ) {
-    const calories = food.calories * quantity;
-    const protein = food.protein * quantity;
-    const calorieDrift =
-      item.calories === 0
-        ? 0
-        : Math.abs(calories - item.calories) / item.calories;
-    const proteinDrift =
-      item.protein === 0 ? 0 : Math.abs(protein - item.protein) / item.protein;
+    const rest = await this.prisma.mealPlanItem.findMany({
+      where: {
+        id: { not: item.id },
+        mealPlanId: item.mealPlanId,
+        dayNumber: item.dayNumber,
+        mealType: item.mealType,
+        mealLogs: {
+          none: { userId, consumedAt: { gte: dayStart, lt: dayEnd } },
+        },
+      },
+      select: { id: true, foodId: true },
+    });
+    await Promise.all(
+      rest.map((other) =>
+        this.mealLogRepository.upsertTodayStatus({
+          userId,
+          mealPlanItemId: other.id,
+          status: 'skipped',
+          originalFoodId: other.foodId,
+          actualCalories: 0,
+          actualProtein: 0,
+          consumedQuantity: 0,
+          dayStart,
+          dayEnd,
+        }),
+      ),
+    );
+  }
 
-    if (calorieDrift > 0.1 || proteinDrift > 0.1) {
-      throw new BadRequestException(
-        'Replacement food macros differ too much from the original meal (calories/protein must stay within ±10%)',
-      );
+  private async findFood(userId: string, id: string) {
+    const food = await this.prisma.foodMaster.findFirst({
+      where: {
+        id,
+        OR: [{ isVerified: true }, { isCustom: true, createdByUserId: userId }],
+      },
+    });
+    if (!food) {
+      throw new NotFoundException('Food not found');
     }
+    return food;
   }
 
   private todayBounds() {
     const { start: dayStart, end: dayEnd } = dayBounds();
     return { dayStart, dayEnd };
   }
+}
+
+function round1(value: number) {
+  return Math.round(value * 10) / 10;
+}
+
+/** A food with its nutrition for the number of servings eaten. */
+function eatenFood(food: FoodMaster, quantity: number) {
+  return {
+    foodId: food.id,
+    foodName: food.name,
+    imageUrl: food.imageUrl,
+    imageCredit: food.imageCredit,
+    servingSize: food.servingSize,
+    quantity,
+    amountLabel: toMealAmountView(food, quantity).amountLabel,
+    ...foodMacros(food, quantity),
+  };
+}
+
+/** Same shape as a planned meal that was eaten in full. */
+function toExtraMeal(log: MealLog & { originalFood: FoodMaster | null }) {
+  const quantity = log.consumedQuantity ?? 1;
+  const food = log.originalFood;
+  const eaten = food ? eatenFood(food, quantity) : null;
+  const amount = food ? toMealAmountView(food, quantity) : null;
+  // As logged: the food may have been edited or deleted since.
+  const calories = log.actualCalories ?? eaten?.calories ?? 0;
+  const protein = log.actualProtein ?? eaten?.protein ?? 0;
+  const carbs = eaten?.carbs ?? 0;
+  const fats = eaten?.fats ?? 0;
+  return {
+    id: log.id,
+    mealType: log.mealType ?? 'snack',
+    foodId: food?.id ?? null,
+    foodName: food?.name ?? 'Deleted food',
+    quantity,
+    servingAmount: amount?.servingAmount ?? 1,
+    servingUnit: amount?.servingUnit ?? 'serving',
+    servingSize: food?.servingSize ?? null,
+    amount: amount?.amount ?? quantity,
+    amountLabel: amount?.amountLabel ?? null,
+    calories,
+    protein,
+    carbs,
+    fats,
+    status: log.status,
+    consumedQuantity: 1,
+    consumedAmount: amount?.amount ?? quantity,
+    consumedAmountLabel: amount?.amountLabel ?? null,
+    actualCalories: calories,
+    actualProtein: protein,
+    actualCarbs: carbs,
+    actualFats: fats,
+    imageUrl: food?.imageUrl ?? null,
+    imageCredit: food?.imageCredit ?? null,
+    eaten: null,
+    isExtra: true,
+    logId: log.id,
+    replacementFoodId: null,
+    replacementFoodName: null,
+    originalFoodName: food?.name ?? null,
+  };
 }
