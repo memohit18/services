@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../../../common/decorators/current-user.decorator';
 import type { CurrentUserPayload } from '../../../../common/decorators/current-user.decorator';
@@ -28,6 +28,14 @@ export class HydrationController {
       .then(({ log, hydration, checkin }) =>
         successResponse({ log, hydration, checkin }, 'Hydration logged'),
       );
+  }
+
+  @Delete(':id')
+  @ApiOperation({ summary: 'Remove a water entry logged by mistake' })
+  remove(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
+    return this.hydrationService
+      .remove(user.userId, id)
+      .then((data) => successResponse(data, 'Water entry removed'));
   }
 
   @Get('today')

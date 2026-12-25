@@ -12,6 +12,24 @@ import { WorkoutLogRepository } from '../repositories/workout-log.repository';
 import { WorkoutSessionRepository } from '../repositories/workout-session.repository';
 import { WorkoutAnalyticsService } from './workout-analytics.service';
 
+/** Totals stored on an exercise's "completed" row, taken from its sets. */
+function summarizeSets(
+  sets: { completedReps: string | null; completedWeight: number | null }[],
+) {
+  return {
+    completedSets: sets.length,
+    completedReps: sets
+      .map((s) => s.completedReps)
+      .filter(Boolean)
+      .join(','),
+    completedWeight:
+      sets.length > 0
+        ? sets.reduce((sum, s) => sum + (s.completedWeight ?? 0), 0) /
+          sets.length
+        : null,
+  };
+}
+
 @Injectable()
 export class WorkoutExecutionEngineService {
   constructor(
@@ -95,6 +113,14 @@ export class WorkoutExecutionEngineService {
       ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
     });
 
+    if (log.workoutSessionId) {
+      await this.refreshCompletedSummary(
+        userId,
+        log.workoutSessionId,
+        exerciseId,
+      );
+    }
+
     return { setId: updated.id, set: updated };
   }
 
@@ -138,13 +164,7 @@ export class WorkoutExecutionEngineService {
       workoutPlanExercise: { connect: { id: exerciseId } },
       workoutSession: { connect: { id: session.id } },
       setNumber: null,
-      completedSets: sets.length,
-      completedReps: sets.map((s) => s.completedReps).filter(Boolean).join(','),
-      completedWeight:
-        sets.length > 0
-          ? sets.reduce((sum, s) => sum + (s.completedWeight ?? 0), 0) /
-            sets.length
-          : null,
+      ...summarizeSets(sets),
       durationMinutes: dto.durationMinutes,
       notes: dto.notes,
       status,
@@ -242,6 +262,27 @@ export class WorkoutExecutionEngineService {
       summary,
       analytics: detail ? this.analytics.fromSession(detail) : null,
     };
+  }
+
+  /** Keeps a finished exercise's totals in step when one of its sets changes. */
+  private async refreshCompletedSummary(
+    userId: string,
+    sessionId: string,
+    exerciseId: string,
+  ) {
+    const outcomes = await this.logs.findExerciseCompletionLogs(
+      sessionId,
+      exerciseId,
+    );
+    const summary = outcomes.find((log) => log.status === 'completed');
+    if (!summary) return;
+
+    const sets = await this.logs.findSetsForExercise(
+      userId,
+      sessionId,
+      exerciseId,
+    );
+    await this.logs.update(summary.id, summarizeSets(sets));
   }
 
   private async requireOpenSession(userId: string, sessionId?: string) {

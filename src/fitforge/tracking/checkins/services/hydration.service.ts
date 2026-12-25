@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { HydrationLogRepository } from '../repositories/hydration-log.repository';
 import { DailyAggregatorService } from './daily-aggregator.service';
 import { calendarDay } from '../../../shared/utils/calendar-day';
@@ -31,6 +35,25 @@ export class HydrationService {
 
     return {
       log,
+      checkin,
+      hydration: this.formatHydration(checkin.waterIntakeMl ?? 0),
+    };
+  }
+
+  /** Removes one water entry and recalculates the day it was logged on. */
+  async remove(userId: string, logId: string) {
+    const log = await this.hydrationLogRepository.findById(logId, userId);
+    if (!log) {
+      throw new NotFoundException('Water entry not found');
+    }
+    await this.hydrationLogRepository.remove(logId, userId);
+
+    const checkin = await this.dailyAggregator.rebuildForDate(
+      userId,
+      calendarDay(log.loggedAt),
+    );
+
+    return {
       checkin,
       hydration: this.formatHydration(checkin.waterIntakeMl ?? 0),
     };
