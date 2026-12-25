@@ -1,3 +1,5 @@
+import { ALLERGENS, PLANT_BASED_NAMES } from './allergens';
+
 /** Splits free-text allergies ("Peanuts, egg and soy") into singular search terms. */
 function allergyTerms(allergies?: string | null): string[] {
   return (allergies ?? '')
@@ -33,16 +35,36 @@ export function nameMatchesRestriction(
   });
 }
 
+const includesAny = (words: string[], wanted: string[]) =>
+  wanted.some((word) => words.includes(word.replace(/s$/, '')));
+
+/** True for foods that contain an allergen their name may not mention. */
+function containsAllergen(foodName: string, allergies: string): boolean {
+  // "soya milk" -> "soya", so that it does not count as dairy.
+  const wordsIn = (text: string) =>
+    singularWords(text.toLowerCase().replace(PLANT_BASED_NAMES, '$1$3'));
+  const typed = wordsIn(allergies);
+  const words = wordsIn(foodName);
+  return ALLERGENS.some(
+    ({ terms, foods }) =>
+      includesAny(typed, terms) && includesAny(words, foods),
+  );
+}
+
 /**
- * True when a food's name mentions an allergy. Names cannot reveal every
- * ingredient (paneer contains lactose), so AI prompts must list allergies too.
+ * True when a food's name mentions an allergy, or is known to contain it.
+ * Unusual allergens and dishes are not listed, so AI prompts must list
+ * allergies too.
  */
 export function nameMatchesAllergy(
   foodName: string,
   allergies?: string | null,
 ): boolean {
   const name = foodName.toLowerCase();
-  return allergyTerms(allergies).some((term) => name.includes(term));
+  return (
+    allergyTerms(allergies).some((term) => name.includes(term)) ||
+    containsAllergen(foodName, allergies ?? '')
+  );
 }
 
 type NamedFood = { id: string; name: string };
