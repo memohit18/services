@@ -3,6 +3,7 @@ import {
   dayBounds,
   planDayNumber,
 } from '../../../shared/utils/calendar-day';
+import { dietTypeWhere } from '../../../shared/utils/diet-type';
 import { resolveMealStatus } from '../../../shared/utils/meal-status';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { DailyCheckin, DietPlan, FoodMaster, MealPlanItem } from '@prisma/client';
@@ -242,9 +243,7 @@ export class DietPlannerService {
       return null;
     }
 
-    const dietFilter = dietType
-      ? { OR: [{ dietType }, { dietType: null }] }
-      : {};
+    const dietFilter = dietTypeWhere(dietType);
 
     let alternatives = await this.prisma.foodMaster.findMany({
       where: {
@@ -279,6 +278,7 @@ export class DietPlannerService {
         where: {
           id: { not: pendingItem.foodId },
           isVerified: true,
+          ...dietFilter,
           category: { in: [...SWAP_CARB_CATEGORIES, 'protein', 'dairy'] },
         },
         orderBy: { protein: 'desc' },

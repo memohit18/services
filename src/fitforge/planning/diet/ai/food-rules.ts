@@ -47,8 +47,10 @@ const RULES: Record<string, FoodRule> = {
   'chicken breast': rule('protein', 0.5, 2, 2.5),
   fish: rule('protein', 0.5, 2, 2),
   paneer: rule('protein', 0.5, 1, 1.5),
+  'soya tofu': rule('protein', 0.5, 1.5, 2, 1),
   egg: rule(undefined, 1, 3, 4),
   milk: rule('dairy', 0.5, 1.5, 2),
+  'soya milk': rule('dairy', 0.5, 1.5, 2, 1),
   curd: rule('dairy', 0.5, 2, 3),
   chaas: rule('dairy', 1, 1, 2),
   banana: rule('fruit', 1, 2, 2, 3.1),
@@ -129,7 +131,7 @@ type NamedRule = { key: string; rule: FoodRule };
 
 /**
  * Whether a food the model chose may stay in its meal: no dal or soya at
- * breakfast. Roti, paneer, and peanut butter on bread are fine there, although
+ * breakfast. Roti, paneer, tofu, and peanut butter on bread are fine there, although
  * the balancer never adds them itself.
  */
 export function suitsMeal(
@@ -143,7 +145,7 @@ export function suitsMeal(
   if (key === 'peanut butter') {
     return others.some((other) => /bread|roti/.test(other.key));
   }
-  return key === 'roti' || key === 'paneer';
+  return ['roti', 'paneer', 'soya tofu'].includes(key);
 }
 
 const MAIN_MEALS = ['lunch', 'dinner'];

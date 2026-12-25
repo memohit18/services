@@ -6,6 +6,7 @@ import {
 import type { FoodMaster } from '@prisma/client';
 import type { MealDistribution } from '../../../ai/shared/diet-targets.types';
 import { PrismaService } from '../../../../prisma/prisma.service';
+import { dietTypeWhere } from '../../../shared/utils/diet-type';
 import { GenerateMealPlanDto } from '../dto/generate-meal-plan.dto';
 import { buildDailyMealItems, type MacroTargets } from './meal-generator';
 
@@ -55,9 +56,7 @@ export class MealGeneratorService {
         AND: [
           { OR: [{ isVerified: true }, { createdByUserId: userId }] },
           { id: { notIn: [...excluded] } },
-          ...(profile?.dietType
-            ? [{ OR: [{ dietType: profile.dietType }, { dietType: null }] }]
-            : []),
+          dietTypeWhere(profile?.dietType),
         ],
       },
       orderBy: { name: 'asc' },

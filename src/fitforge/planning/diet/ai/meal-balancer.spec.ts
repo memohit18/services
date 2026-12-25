@@ -252,4 +252,36 @@ describe('balancePlan', () => {
       expect(count).toBeLessThanOrEqual(5);
     }
   });
+
+  it('builds a full protein week from vegan foods alone', () => {
+    const catalog = [
+      food('Roti', 119, 4.5, 18.6, 3),
+      food('Rice', 130, 2.5, 28, 0.3),
+      food('Poha', 266, 4.2, 48.2, 5.6),
+      food('Besan Chilla', 199, 9, 23.1, 7.7),
+      food('Soya Tofu', 126, 14.5, 6.9, 4.5),
+      food('Soya Milk', 80, 7, 4, 4),
+      food('Soya Chunks', 98, 15.4, 10.2, 0.4),
+      food('Rajma', 191, 13.1, 34.2, 0.8),
+      food('Chana', 246, 13.4, 41.1, 3.9),
+      food('Banana', 105, 1.3, 26.9, 0.4),
+      food('Peanuts', 176, 7.3, 6.4, 14.9),
+      food('Palak Sabzi', 67, 3, 3.8, 5.3),
+      food('Bhindi Sabzi', 66, 1.9, 4.5, 5.2),
+    ];
+    const swaps: Record<string, string> = {
+      Milk: 'Soya Milk',
+      Paneer: 'Soya Tofu',
+      'Masoor Dal': 'Rajma',
+    };
+    const week = WEEK.map((meal) => ({
+      ...meal,
+      foodName: swaps[meal.foodName] ?? meal.foodName,
+    }));
+    const target = { calories: 2354, protein: 120, carbs: 304, fats: 73 };
+    for (const { total } of balancePlan(week, catalog, target)) {
+      expect(total.protein).toBeGreaterThanOrEqual(target.protein * 0.9);
+      expect(Math.abs(total.calories / target.calories - 1)).toBeLessThan(0.1);
+    }
+  });
 });

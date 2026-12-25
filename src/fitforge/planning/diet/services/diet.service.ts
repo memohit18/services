@@ -14,6 +14,7 @@ import {
   nameMatchesAllergy,
   nameMatchesRestriction,
 } from '../../../shared/utils/allergies';
+import { dietAllowsFood } from '../../../shared/utils/diet-type';
 import {
   calculateFitnessMetrics,
   calculateMacroTargets,
@@ -266,30 +267,25 @@ export class DietService {
       );
     }
 
+    const dietType = profile.dietType;
+    // Asking the model to prefer a food the diet rules out gets the plan rejected.
+    const suitsDiet = (p: (typeof foodPrefs)[number]) =>
+      dietAllowsFood(dietType, p.food.dietType);
     const favorites = foodPrefs
-      .filter((p) => p.preferenceType === 'favorite')
+      .filter((p) => p.preferenceType === 'favorite' && suitsDiet(p))
       .map((p) => p.food.name);
     const restricted = foodPrefs
       .filter((p) => p.preferenceType === 'restricted')
       .map((p) => p.food.name);
     const available = foodPrefs
-      .filter((p) => p.preferenceType === 'available')
+      .filter((p) => p.preferenceType === 'available' && suitsDiet(p))
       .map((p) => p.food.name);
 
-    const dietType = profile.dietType;
     const filteredCatalog = catalogFoods
       .filter((f) => {
         if (nameMatchesAllergy(f.name, profile.allergies)) return false;
         if (nameMatchesRestriction(f.name, restricted)) return false;
-        if (!f.dietType) return true;
-        if (dietType === 'non_vegetarian') return true;
-        if (dietType === 'eggetarian') {
-          return f.dietType !== 'non_vegetarian';
-        }
-        if (dietType === 'vegetarian' || dietType === 'vegan') {
-          return f.dietType === 'vegetarian' || f.dietType === 'vegan';
-        }
-        return true;
+        return dietAllowsFood(dietType, f.dietType);
       })
       .map((f) => ({
         name: f.name,

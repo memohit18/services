@@ -4,6 +4,8 @@ describe('nameMatchesAllergy', () => {
   it.each([
     ['Peanut Butter', 'Peanuts, egg and soy', true],
     ['Boiled Egg', 'peanuts, eggs', true],
+    ['Soya Tofu', 'soy', true],
+    ['Soya Milk', 'Soya', true],
     ['Rice', 'peanuts, eggs', false],
     ['Rice', 'None', false],
     ['Rice', null, false],
