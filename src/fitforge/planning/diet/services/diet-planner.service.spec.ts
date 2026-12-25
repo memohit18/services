@@ -179,7 +179,7 @@ describe('DietPlannerService dashboard', () => {
 });
 
 describe('DietPlannerService totals', () => {
-  it('counts what was eaten: replacements and extras, not skipped foods', async () => {
+  it('counts what was eaten: replacements, extras and half portions', async () => {
     const macros = (calories: number) => ({
       calories,
       protein: 10,
@@ -206,6 +206,12 @@ describe('DietPlannerService totals', () => {
       },
       { mealPlanItemId: 'milk', status: 'skipped', replacementFood: null },
       {
+        mealPlanItemId: 'curd',
+        status: 'partial',
+        consumedQuantity: 0.5,
+        replacementFood: null,
+      },
+      {
         mealPlanItemId: null,
         status: 'completed',
         consumedQuantity: 1,
@@ -223,14 +229,19 @@ describe('DietPlannerService totals', () => {
         foodMaster: { findMany: jest.fn().mockResolvedValue([]) },
       } as never,
       {
-        getActive: jest.fn().mockResolvedValue({ id: 'd', version: 1 }),
+        getActive: jest.fn().mockResolvedValue({
+          id: 'd',
+          version: 1,
+          carbsTarget: 400,
+          fatsTarget: 60,
+        }),
       } as never,
       {
         getActive: jest.fn().mockResolvedValue({
           id: 'm',
           startDate: new Date(),
           items: Array.from({ length: 7 }, (_, day) =>
-            ['oats', 'milk'].map((id) => ({
+            ['oats', 'milk', 'curd'].map((id) => ({
               ...planned(id),
               dayNumber: day + 1,
             })),
@@ -242,7 +253,9 @@ describe('DietPlannerService totals', () => {
     );
 
     const { progress, meals } = await service.getDashboard('u1');
-    expect(progress.calories.consumed).toBe(3 * 250 + 100);
+    expect(progress.calories.consumed).toBe(3 * 250 + 100 + 150);
+    expect(progress.carbs.consumed).toBe(300 + 100 + 50);
+    expect(progress.fats).toEqual({ consumed: 23, remaining: 37, percent: 38 });
     expect(meals[0].status).toBe('completed');
     expect(meals[0].description).toContain('Sattu Paratha');
   });

@@ -61,16 +61,18 @@ export class MealLogRepository {
     return count > 0;
   }
 
+  /** Also deletes the logs that carry `linkedNote`. */
   deleteTodayForItem(
     userId: string,
     mealPlanItemId: string,
+    linkedNote: string,
     dayStart: Date,
     dayEnd: Date,
   ) {
     return this.prisma.mealLog.deleteMany({
       where: {
         userId,
-        mealPlanItemId,
+        OR: [{ mealPlanItemId }, { notes: linkedNote }],
         consumedAt: { gte: dayStart, lt: dayEnd },
       },
     });

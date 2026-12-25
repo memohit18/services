@@ -310,6 +310,7 @@ export class MealTrackingService {
     await this.mealLogRepository.deleteTodayForItem(
       userId,
       mealItemId,
+      skippedForNote(mealItemId),
       dayStart,
       dayEnd,
     );
@@ -430,6 +431,7 @@ export class MealTrackingService {
           actualCalories: 0,
           actualProtein: 0,
           consumedQuantity: 0,
+          notes: skippedForNote(item.id),
           dayStart,
           dayEnd,
         }),
@@ -454,6 +456,11 @@ export class MealTrackingService {
     const { start: dayStart, end: dayEnd } = dayBounds();
     return { dayStart, dayEnd };
   }
+}
+
+/** Marks foods skipped by a swap, so that one undo brings them all back. */
+function skippedForNote(mealItemId: string) {
+  return `Skipped for replaced item ${mealItemId}`;
 }
 
 function round1(value: number) {

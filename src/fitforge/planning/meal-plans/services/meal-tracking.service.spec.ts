@@ -48,6 +48,8 @@ function setup({
     findExtras: jest.fn().mockResolvedValue(extras),
     upsertTodayStatus: jest.fn().mockResolvedValue({ id: 'log' }),
     create: jest.fn().mockResolvedValue({ id: 'extra' }),
+    findLatestForItemOnDay: jest.fn().mockResolvedValue({ id: 'log' }),
+    deleteTodayForItem: jest.fn(),
     deleteExtra: jest.fn().mockResolvedValue(true),
   };
   const itemRepository = {
@@ -104,6 +106,27 @@ describe('MealTrackingService', () => {
     expect(logRepository.upsertTodayStatus).toHaveBeenCalledWith(
       expect.objectContaining({ mealPlanItemId: 'milk', status: 'skipped' }),
     );
+  });
+
+  it('undoes a swap together with the foods it skipped', async () => {
+    const { service, logRepository } = setup({
+      rest: [{ id: 'milk', foodId: 'milk' }],
+    });
+    await service.replace('u1', 'item', { foodId: 'paratha', skipRest: true });
+    const calls = logRepository.upsertTodayStatus.mock.calls as Array<
+      [{ mealPlanItemId: string; notes?: string }]
+    >;
+    const skipped = calls.find(([log]) => log.mealPlanItemId === 'milk');
+
+    await service.undo('u1', 'item');
+    expect(logRepository.deleteTodayForItem).toHaveBeenCalledWith(
+      'u1',
+      'item',
+      skipped?.[0].notes,
+      expect.any(Date),
+      expect.any(Date),
+    );
+    expect(skipped?.[0].notes).toContain('item');
   });
 
   it('counts what was eaten, not what was planned', async () => {

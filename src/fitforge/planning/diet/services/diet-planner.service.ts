@@ -153,11 +153,6 @@ export class DietPlannerService {
         log.mealPlanItemId ? [[log.mealPlanItemId, log] as const] : [],
       ),
     );
-    const extras = eatenToday.flatMap((log) =>
-      !log.mealPlanItemId && log.originalFood
-        ? [foodMacros(log.originalFood, log.consumedQuantity ?? 1)]
-        : [],
-    );
     const meals = buildMealSlots(
       todayItems.map((item) =>
         withReplacement(item, logsByItemId.get(item.id)),
@@ -166,7 +161,7 @@ export class DietPlannerService {
       hasWorkoutPlan,
     );
 
-    const consumedFromMeals = sumConsumedMacros(meals, extras);
+    const consumedFromMeals = sumConsumedMacros(eatenToday, todayItems);
     const caloriesConsumed =
       todayCheckin?.caloriesConsumed ?? consumedFromMeals.calories;
     const proteinConsumed =
@@ -223,6 +218,8 @@ export class DietPlannerService {
           remaining: Math.max(0, proteinTarget - proteinConsumed),
           percent: percentOf(proteinConsumed, proteinTarget),
         },
+        carbs: macroProgress(consumedFromMeals.carbs, targets.carbs),
+        fats: macroProgress(consumedFromMeals.fats, targets.fats),
         mealsCompleted: meals.filter((m) => m.status === 'completed').length,
         mealsAssigned: meals.length,
         mealsSkipped: meals.filter((m) => m.status === 'skipped').length,
@@ -530,25 +527,43 @@ function withReplacement(
   };
 }
 
-/** Foods that were eaten: skipped and pending ones do not count. */
+/** Nutrition of the logs that were eaten, in the portions that were eaten. */
 function sumConsumedMacros(
-  meals: ReturnType<typeof buildMealSlots>,
-  extras: FoodMacros[],
+  logs: {
+    mealPlanItemId: string | null;
+    status: string;
+    consumedQuantity: number | null;
+    replacementFood: FoodMaster | null;
+    originalFood: FoodMaster | null;
+  }[],
+  items: MealItemWithFood[],
 ): FoodMacros {
-  const eaten = meals
-    .flatMap((meal) => meal.items)
-    .filter((item) =>
-      ['completed', 'partial', 'replaced'].includes(item.logStatus),
-    );
-  return [...eaten, ...extras].reduce<FoodMacros>(
-    (acc, food) => ({
-      calories: acc.calories + food.calories,
-      protein: acc.protein + food.protein,
-      carbs: acc.carbs + food.carbs,
-      fats: acc.fats + food.fats,
-    }),
-    { calories: 0, protein: 0, carbs: 0, fats: 0 },
-  );
+  const itemById = new Map(items.map((item) => [item.id, item]));
+  const total = { calories: 0, protein: 0, carbs: 0, fats: 0 };
+  for (const log of logs) {
+    if (!['completed', 'partial', 'replaced'].includes(log.status)) continue;
+    const food =
+      log.replacementFood ??
+      (log.mealPlanItemId
+        ? itemById.get(log.mealPlanItemId)
+        : log.originalFood);
+    if (!food) continue;
+    const eaten = foodMacros(food, log.consumedQuantity ?? 1);
+    total.calories += eaten.calories;
+    total.protein += eaten.protein;
+    total.carbs += eaten.carbs;
+    total.fats += eaten.fats;
+  }
+  return total;
+}
+
+function macroProgress(grams: number, target: number) {
+  const consumed = Math.round(grams);
+  return {
+    consumed,
+    remaining: Math.max(0, target - consumed),
+    percent: percentOf(consumed, target),
+  };
 }
 
 function buildVitals(
