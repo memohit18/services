@@ -3,10 +3,19 @@ import {
   dayBounds,
   planDayNumber,
 } from '../../../shared/utils/calendar-day';
+import { isBlockedFood } from '../../../shared/utils/allergies';
 import { dietTypeWhere } from '../../../shared/utils/diet-type';
+import { suggestProteinSide } from '../../../shared/utils/protein-side';
 import { resolveMealStatus } from '../../../shared/utils/meal-status';
 import { Injectable, NotFoundException } from '@nestjs/common';
-import type { DailyCheckin, DietPlan, FoodMaster, MealPlanItem } from '@prisma/client';
+import type {
+  DailyCheckin,
+  DietPlan,
+  FoodMaster,
+  MealPlanItem,
+  Prisma,
+  UserFitnessProfile,
+} from '@prisma/client';
 import { MEAL_TYPES } from '../../../../../db-schema/postgres/constants/fitforge-values';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { HydrationService } from '../../../tracking/checkins/services/hydration.service';
@@ -78,30 +87,42 @@ export class DietPlannerService {
     const date = dateInput ? parseDateOnly(dateInput) : calendarDay();
     const { start, end } = dayBounds(date);
 
-    const [dietPlan, mealPlan, profile, transformation, todayCheckin, hasWorkoutPlan] =
-      await Promise.all([
-        this.dietService.getActive(userId).catch(() => null),
-        this.mealPlansService.getActive(userId).catch(() => null),
-        this.prisma.userFitnessProfile.findUnique({ where: { userId } }),
-        this.prisma.transformationTarget.findFirst({
+    const [
+      dietPlan,
+      mealPlan,
+      profile,
+      transformation,
+      todayCheckin,
+      hasWorkoutPlan,
+      blockedPreferences,
+    ] = await Promise.all([
+      this.dietService.getActive(userId).catch(() => null),
+      this.mealPlansService.getActive(userId).catch(() => null),
+      this.prisma.userFitnessProfile.findUnique({ where: { userId } }),
+      this.prisma.transformationTarget.findFirst({
+        where: { userId, status: 'active' },
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.dailyCheckin.findUnique({
+        where: { userId_checkInDate: { userId, checkInDate: date } },
+        select: {
+          caloriesConsumed: true,
+          proteinConsumed: true,
+          waterIntakeMl: true,
+        },
+      }),
+      this.prisma.workoutPlan
+        .findFirst({
           where: { userId, status: 'active' },
-          orderBy: { createdAt: 'desc' },
-        }),
-        this.prisma.dailyCheckin.findUnique({
-          where: { userId_checkInDate: { userId, checkInDate: date } },
-          select: {
-            caloriesConsumed: true,
-            proteinConsumed: true,
-            waterIntakeMl: true,
-          },
-        }),
-        this.prisma.workoutPlan
-          .findFirst({
-            where: { userId, status: 'active' },
-            select: { id: true },
-          })
-          .then((plan) => plan != null),
-      ]);
+          select: { id: true },
+        })
+        .then((plan) => plan != null),
+      this.prisma.userFoodPreference.findMany({
+        where: { userId, preferenceType: { in: ['allergy', 'restricted'] } },
+        select: { food: { select: { id: true, name: true } } },
+      }),
+    ]);
+    const blockedFoods = blockedPreferences.map(({ food }) => food);
 
     if (!dietPlan) {
       throw new NotFoundException('No active diet plan. Generate targets first.');
@@ -136,7 +157,7 @@ export class DietPlannerService {
     const proteinTarget = dietPlan.proteinTarget ?? 0;
 
     const [swapSuggestion, groceryList] = await Promise.all([
-      this.buildSwapSuggestion(meals, profile?.dietType),
+      this.buildSwapSuggestion(meals, profile, blockedFoods),
       this.groceryService.getForPlanner(userId, mealPlan?.id ?? null),
     ]);
 
@@ -146,6 +167,11 @@ export class DietPlannerService {
       proteinConsumed,
       caloriesTarget,
       caloriesConsumed,
+      proteinSide: suggestProteinSide(
+        profile?.dietType,
+        profile?.allergies,
+        blockedFoods.map(({ name }) => name),
+      ),
     });
 
     return {
@@ -232,7 +258,8 @@ export class DietPlannerService {
 
   private async buildSwapSuggestion(
     meals: ReturnType<typeof buildMealSlots>,
-    dietType?: string | null,
+    profile: Pick<UserFitnessProfile, 'dietType' | 'allergies'> | null,
+    blockedFoods: Pick<FoodMaster, 'id' | 'name'>[],
   ) {
     const pendingItem = meals
       .filter((m) => m.status === 'pending' || m.status === 'partial')
@@ -243,47 +270,52 @@ export class DietPlannerService {
       return null;
     }
 
-    const dietFilter = dietTypeWhere(dietType);
-
-    let alternatives = await this.prisma.foodMaster.findMany({
-      where: {
-        id: { not: pendingItem.foodId },
-        isVerified: true,
-        ...dietFilter,
-        category: { in: SWAP_CARB_CATEGORIES },
-        carbs: { lte: Math.max(pendingItem.carbs, 1) },
-      },
-      orderBy: [{ protein: 'desc' }, { carbs: 'asc' }],
-      take: 12,
-    });
-
-    if (alternatives.length === 0) {
-      alternatives = await this.prisma.foodMaster.findMany({
+    // Checked after the query, as diet plans do: names must match by whole
+    // word, so "Oats" also blocks "Oats Cooked". A limit on the query could
+    // return only blocked foods and hide the safe ones.
+    const search = async (
+      where: Prisma.FoodMasterWhereInput,
+      orderBy: Prisma.FoodMasterOrderByWithRelationInput[],
+    ) => {
+      const foods = await this.prisma.foodMaster.findMany({
         where: {
           id: { not: pendingItem.foodId },
           isVerified: true,
-          ...dietFilter,
+          ...dietTypeWhere(profile?.dietType),
+          ...where,
+        },
+        orderBy,
+      });
+      return foods.filter(
+        (food) => !isBlockedFood(food, profile?.allergies, blockedFoods),
+      );
+    };
+
+    let alternatives = await search(
+      {
+        category: { in: SWAP_CARB_CATEGORIES },
+        carbs: { lte: Math.max(pendingItem.carbs, 1) },
+      },
+      [{ protein: 'desc' }, { carbs: 'asc' }],
+    );
+
+    if (alternatives.length === 0) {
+      alternatives = await search(
+        {
           calories: {
             gte: Math.round(pendingItem.calories * 0.7),
             lte: Math.round(pendingItem.calories * 1.3),
           },
         },
-        orderBy: { protein: 'desc' },
-        take: 12,
-      });
+        [{ protein: 'desc' }],
+      );
     }
 
     if (alternatives.length === 0) {
-      alternatives = await this.prisma.foodMaster.findMany({
-        where: {
-          id: { not: pendingItem.foodId },
-          isVerified: true,
-          ...dietFilter,
-          category: { in: [...SWAP_CARB_CATEGORIES, 'protein', 'dairy'] },
-        },
-        orderBy: { protein: 'desc' },
-        take: 8,
-      });
+      alternatives = await search(
+        { category: { in: [...SWAP_CARB_CATEGORIES, 'protein', 'dairy'] } },
+        [{ protein: 'desc' }],
+      );
     }
 
     const suggestion =
@@ -510,6 +542,7 @@ function buildCoachInsight(input: {
   proteinConsumed: number;
   caloriesTarget: number;
   caloriesConsumed: number;
+  proteinSide: string;
 }) {
   const lunch = input.meals.find((m) => m.mealType === 'lunch');
   const proteinGap = input.proteinTarget - input.proteinConsumed;
@@ -517,7 +550,7 @@ function buildCoachInsight(input: {
   if (lunch && lunch.status === 'completed' && proteinGap > 10) {
     return {
       status: 'ACTIVE_ANALYSIS',
-      message: `Your lunch is lacking ${Math.round(proteinGap)}g of high-quality protein to hit your daily target. Consider adding Greek yogurt or paneer as a side.`,
+      message: `Your lunch is lacking ${Math.round(proteinGap)}g of high-quality protein to hit your daily target. Consider adding ${input.proteinSide} as a side.`,
       actionable: true,
       suggestedAction: 'APPLY_SUGGESTIONS',
     };

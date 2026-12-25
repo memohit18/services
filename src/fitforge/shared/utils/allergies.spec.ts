@@ -1,4 +1,8 @@
-import { nameMatchesAllergy, nameMatchesRestriction } from './allergies';
+import {
+  isBlockedFood,
+  nameMatchesAllergy,
+  nameMatchesRestriction,
+} from './allergies';
 
 describe('nameMatchesAllergy', () => {
   it.each([
@@ -20,5 +24,17 @@ describe('nameMatchesRestriction', () => {
     expect(nameMatchesRestriction('Peanut Butter', ['Peanuts'])).toBe(true);
     expect(nameMatchesRestriction('Eggplant', ['Egg'])).toBe(false);
     expect(nameMatchesRestriction('Fish', ['Chicken Breast'])).toBe(false);
+  });
+});
+
+describe('isBlockedFood', () => {
+  const oats = { id: '1', name: 'Oats Cooked' };
+
+  it('blocks allergies, similar names and the exact restricted food', () => {
+    expect(isBlockedFood(oats, 'oat', [])).toBe(true);
+    expect(isBlockedFood(oats, null, [{ id: '2', name: 'Oats' }])).toBe(true);
+    const khichdi = { id: '3', name: 'खिचड़ी' };
+    expect(isBlockedFood(khichdi, null, [khichdi])).toBe(true);
+    expect(isBlockedFood(oats, 'peanuts', [khichdi])).toBe(false);
   });
 });

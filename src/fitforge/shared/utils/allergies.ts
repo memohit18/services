@@ -44,3 +44,22 @@ export function nameMatchesAllergy(
   const name = foodName.toLowerCase();
   return allergyTerms(allergies).some((term) => name.includes(term));
 }
+
+type NamedFood = { id: string; name: string };
+
+/** The one check for foods the app picks: allergies and restricted foods. */
+export function isBlockedFood(
+  food: NamedFood,
+  allergies: string | null | undefined,
+  blockedFoods: NamedFood[],
+): boolean {
+  return (
+    // Names in other scripts have no words to compare, so match the food too.
+    blockedFoods.some(({ id }) => id === food.id) ||
+    nameMatchesAllergy(food.name, allergies) ||
+    nameMatchesRestriction(
+      food.name,
+      blockedFoods.map(({ name }) => name),
+    )
+  );
+}

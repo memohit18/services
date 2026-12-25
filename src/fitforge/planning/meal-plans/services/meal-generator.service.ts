@@ -6,6 +6,7 @@ import {
 import type { FoodMaster } from '@prisma/client';
 import type { MealDistribution } from '../../../ai/shared/diet-targets.types';
 import { PrismaService } from '../../../../prisma/prisma.service';
+import { isBlockedFood } from '../../../shared/utils/allergies';
 import { dietTypeWhere } from '../../../shared/utils/diet-type';
 import { GenerateMealPlanDto } from '../dto/generate-meal-plan.dto';
 import { buildDailyMealItems, type MacroTargets } from './meal-generator';
@@ -41,26 +42,27 @@ export class MealGeneratorService {
 
     const preferences = await this.prisma.userFoodPreference.findMany({
       where: { userId },
+      include: { food: { select: { id: true, name: true } } },
     });
-    const excluded = new Set(
-      preferences
-        .filter((p) => p.preferenceType === 'allergy' || p.preferenceType === 'restricted')
-        .map((p) => p.foodId),
-    );
+    const blockedFoods = preferences
+      .filter((p) => ['allergy', 'restricted'].includes(p.preferenceType))
+      .map((p) => p.food);
     const favorites = new Set(
       preferences.filter((p) => p.preferenceType === 'favorite').map((p) => p.foodId),
     );
 
-    const foods = await this.prisma.foodMaster.findMany({
+    const catalog = await this.prisma.foodMaster.findMany({
       where: {
         AND: [
           { OR: [{ isVerified: true }, { createdByUserId: userId }] },
-          { id: { notIn: [...excluded] } },
           dietTypeWhere(profile?.dietType),
         ],
       },
       orderBy: { name: 'asc' },
     });
+    const foods = catalog.filter(
+      (food) => !isBlockedFood(food, profile?.allergies, blockedFoods),
+    );
 
     if (foods.length === 0) {
       throw new BadRequestException(
