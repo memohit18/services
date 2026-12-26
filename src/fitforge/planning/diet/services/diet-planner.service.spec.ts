@@ -178,24 +178,63 @@ describe('DietPlannerService dashboard', () => {
   });
 });
 
+const macros = (calories: number) => ({
+  calories,
+  protein: 10,
+  carbs: 100,
+  fats: 5,
+});
+
+/** The planner for three planned breakfast foods and the given meal logs. */
+async function dashboardWith(logs: object[]) {
+  const planned = (id: string) => ({
+    id,
+    dayNumber: 1,
+    mealType: 'breakfast',
+    foodId: id,
+    quantity: 1,
+    food: { id, name: id, ...macros(300) },
+    ...macros(300),
+  });
+  const none = jest.fn().mockResolvedValue(null);
+  const service = new DietPlannerService(
+    {
+      userFitnessProfile: { findUnique: none },
+      transformationTarget: { findFirst: none },
+      dailyCheckin: { findUnique: none },
+      workoutPlan: { findFirst: none },
+      userFoodPreference: { findMany: jest.fn().mockResolvedValue([]) },
+      mealLog: { findMany: jest.fn().mockResolvedValue(logs) },
+      foodMaster: { findMany: jest.fn().mockResolvedValue([]) },
+    } as never,
+    {
+      getActive: jest.fn().mockResolvedValue({
+        id: 'd',
+        version: 1,
+        carbsTarget: 400,
+        fatsTarget: 60,
+      }),
+    } as never,
+    {
+      getActive: jest.fn().mockResolvedValue({
+        id: 'm',
+        startDate: new Date(),
+        items: Array.from({ length: 7 }, (_, day) =>
+          ['oats', 'milk', 'curd'].map((id) => ({
+            ...planned(id),
+            dayNumber: day + 1,
+          })),
+        ).flat(),
+      }),
+    } as never,
+    {} as never,
+    { getForPlanner: jest.fn().mockResolvedValue(null) } as never,
+  );
+  return service.getDashboard('u1');
+}
+
 describe('DietPlannerService totals', () => {
   it('counts what was eaten: replacements, extras and half portions', async () => {
-    const macros = (calories: number) => ({
-      calories,
-      protein: 10,
-      carbs: 100,
-      fats: 5,
-    });
-    const planned = (id: string) => ({
-      id,
-      dayNumber: 1,
-      mealType: 'breakfast',
-      foodId: id,
-      quantity: 1,
-      food: { id, name: id, ...macros(300) },
-      ...macros(300),
-    });
-    const none = jest.fn().mockResolvedValue(null);
     const paratha = { id: 'p', name: 'Sattu Paratha', ...macros(250) };
     const logs = [
       {
@@ -218,45 +257,28 @@ describe('DietPlannerService totals', () => {
         originalFood: { id: 'b', name: 'Banana', ...macros(100) },
       },
     ];
-    const service = new DietPlannerService(
-      {
-        userFitnessProfile: { findUnique: none },
-        transformationTarget: { findFirst: none },
-        dailyCheckin: { findUnique: none },
-        workoutPlan: { findFirst: none },
-        userFoodPreference: { findMany: jest.fn().mockResolvedValue([]) },
-        mealLog: { findMany: jest.fn().mockResolvedValue(logs) },
-        foodMaster: { findMany: jest.fn().mockResolvedValue([]) },
-      } as never,
-      {
-        getActive: jest.fn().mockResolvedValue({
-          id: 'd',
-          version: 1,
-          carbsTarget: 400,
-          fatsTarget: 60,
-        }),
-      } as never,
-      {
-        getActive: jest.fn().mockResolvedValue({
-          id: 'm',
-          startDate: new Date(),
-          items: Array.from({ length: 7 }, (_, day) =>
-            ['oats', 'milk', 'curd'].map((id) => ({
-              ...planned(id),
-              dayNumber: day + 1,
-            })),
-          ).flat(),
-        }),
-      } as never,
-      {} as never,
-      { getForPlanner: jest.fn().mockResolvedValue(null) } as never,
-    );
-
-    const { progress, meals } = await service.getDashboard('u1');
+    const { progress, meals } = await dashboardWith(logs);
     expect(progress.calories.consumed).toBe(3 * 250 + 100 + 150);
     expect(progress.carbs.consumed).toBe(300 + 100 + 50);
     expect(progress.fats).toEqual({ consumed: 23, remaining: 37, percent: 38 });
     expect(meals[0].status).toBe('completed');
     expect(meals[0].description).toContain('Sattu Paratha');
+    // The skipped milk is left out of the meal, but can still be undone.
+    expect(meals[0].macros.calories).toBe(3 * 250 + 300);
+    expect(meals[0].description).not.toContain('milk');
+    expect(meals[0].items).toHaveLength(3);
+  });
+
+  it('still shows what was planned when the whole meal is skipped', async () => {
+    const { meals } = await dashboardWith(
+      ['oats', 'milk', 'curd'].map((mealPlanItemId) => ({
+        mealPlanItemId,
+        status: 'skipped',
+        replacementFood: null,
+      })),
+    );
+    expect(meals[0].status).toBe('skipped');
+    expect(meals[0].macros.calories).toBe(900);
+    expect(meals[0].description).toContain('milk');
   });
 });

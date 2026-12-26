@@ -55,7 +55,7 @@ describe('MealPlanNormalizer', () => {
       },
     ]);
 
-    const items = await normalizer.normalizeMeals('user-1', response);
+    const items = await normalizer.normalizeMeals(response);
     expect(items).toEqual([
       {
         dayNumber: 1,
@@ -68,12 +68,16 @@ describe('MealPlanNormalizer', () => {
         fats: 4,
       },
     ]);
+    // A food the user added may have the same name as a catalog food.
+    expect(prisma.foodMaster.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { isVerified: true } }),
+    );
   });
 
   it('rejects unknown foods', async () => {
     (prisma.foodMaster.findMany as jest.Mock).mockResolvedValue([]);
     await expect(
-      normalizer.normalizeMeals('user-1', {
+      normalizer.normalizeMeals({
         goal: 'x',
         dailyCalories: 2000,
         dailyProtein: 100,

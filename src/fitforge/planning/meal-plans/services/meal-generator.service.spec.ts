@@ -9,6 +9,7 @@ const food = (name: string) => ({
   fats: 5,
 });
 const CATALOG = ['Chana', 'Oats Cooked', 'Peanut Butter', 'Rajma'].map(food);
+const findFoods = jest.fn().mockResolvedValue(CATALOG);
 
 /** Names of the foods in the plan that "Generate" saves. */
 async function plannedFoods(allergies: string | null, restricted: string[]) {
@@ -38,7 +39,7 @@ async function plannedFoods(allergies: string | null, restricted: string[]) {
         })),
       ),
     },
-    foodMaster: { findMany: jest.fn().mockResolvedValue(CATALOG) },
+    foodMaster: { findMany: findFoods },
     mealPlan: { findFirst: jest.fn().mockResolvedValue(null), create },
   };
   const service = new MealGeneratorService(prisma as never);
@@ -52,6 +53,13 @@ async function plannedFoods(allergies: string | null, restricted: string[]) {
 describe('MealGeneratorService', () => {
   it('uses the whole catalog when nothing is blocked', async () => {
     expect(await plannedFoods(null, [])).toEqual(CATALOG.map((f) => f.name));
+  });
+
+  it('does not look at foods the user added', async () => {
+    await plannedFoods(null, []);
+    const [[{ where }]] = findFoods.mock.calls as [[{ where: object }]];
+    expect(where).toMatchObject({ AND: [{ isVerified: true }, {}] });
+    expect(JSON.stringify(where)).not.toContain('createdByUserId');
   });
 
   it('leaves out allergies typed in the profile and restricted foods', async () => {

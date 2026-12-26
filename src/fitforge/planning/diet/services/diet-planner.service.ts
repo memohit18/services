@@ -413,7 +413,10 @@ function buildMealSlots(
       (item) => logsByItemId.get(item.id)?.status ?? 'pending',
     );
     const status = resolveMealStatus(itemStatuses);
-    const macros = slotItems.reduce(
+    // Skipped foods are not part of the meal, unless all of it was skipped.
+    const isShown = (_: unknown, index: number) =>
+      status === 'skipped' || itemStatuses[index] !== 'skipped';
+    const macros = slotItems.filter(isShown).reduce(
       (acc, item) => ({
         calories: acc.calories + item.calories,
         protein: acc.protein + item.protein,
@@ -449,6 +452,7 @@ function buildMealSlots(
     const description =
       mappedItems.length > 0
         ? mappedItems
+            .filter(isShown)
             .map((item) =>
               formatFoodAmountLine(item.foodName, {
                 quantity: item.quantity,

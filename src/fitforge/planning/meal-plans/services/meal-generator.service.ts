@@ -53,10 +53,8 @@ export class MealGeneratorService {
 
     const catalog = await this.prisma.foodMaster.findMany({
       where: {
-        AND: [
-          { OR: [{ isVerified: true }, { createdByUserId: userId }] },
-          dietTypeWhere(profile?.dietType),
-        ],
+        // Foods the user added are for logging what they ate, not for plans.
+        AND: [{ isVerified: true }, dietTypeWhere(profile?.dietType)],
       },
       orderBy: { name: 'asc' },
     });

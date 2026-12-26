@@ -268,9 +268,10 @@ export class DietService {
     }
 
     const dietType = profile.dietType;
-    // Asking the model to prefer a food the diet rules out gets the plan rejected.
+    // Asking the model to prefer a food that is not in the catalog it gets, or
+    // that the diet rules out, gets the plan rejected.
     const suitsDiet = (p: (typeof foodPrefs)[number]) =>
-      dietAllowsFood(dietType, p.food.dietType);
+      p.food.isVerified && dietAllowsFood(dietType, p.food.dietType);
     const favorites = foodPrefs
       .filter((p) => p.preferenceType === 'favorite' && suitsDiet(p))
       .map((p) => p.food.name);

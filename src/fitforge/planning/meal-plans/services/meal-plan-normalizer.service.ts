@@ -51,7 +51,7 @@ export class MealPlanNormalizer {
     }
 
     const response = dietPlan.responseJson as AiDietResponse;
-    const items = await this.normalizeMeals(params.userId, response);
+    const items = await this.normalizeMeals(response);
     const planType = params.planType ?? 'weekly';
     const latest = await this.mealPlanRepository.latestVersion(
       params.userId,
@@ -69,14 +69,13 @@ export class MealPlanNormalizer {
   }
 
   async normalizeMeals(
-    userId: string,
     response: AiDietResponse,
   ): Promise<NormalizedMealItemInput[]> {
     if (!response?.meals?.length) {
       throw new BadRequestException('AI responseJson has no meals');
     }
 
-    const foodByName = await this.loadFoodIndex(userId);
+    const foodByName = await this.loadFoodIndex();
     const items: NormalizedMealItemInput[] = [];
 
     for (const meal of response.meals) {
@@ -110,11 +109,10 @@ export class MealPlanNormalizer {
     return items;
   }
 
-  private async loadFoodIndex(userId: string) {
+  /** Catalog foods only: foods the user added are not for plans. */
+  private async loadFoodIndex() {
     const foods = await this.prisma.foodMaster.findMany({
-      where: {
-        OR: [{ isVerified: true }, { isCustom: true, createdByUserId: userId }],
-      },
+      where: { isVerified: true },
       select: {
         id: true,
         name: true,

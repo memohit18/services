@@ -3,6 +3,7 @@ import { DietService } from './diet.service';
 const food = (name: string, dietType: string | null) => ({
   name,
   dietType,
+  isVerified: true,
   calories: 100,
   protein: 5,
   carbs: 10,
@@ -20,6 +21,9 @@ const FOODS = [
   food('Fish', 'non_vegetarian'),
   food('Mystery Mix', null),
 ];
+
+/** Added by the user, so never part of a plan. */
+const OWN_FOOD = { ...food('Sattu Paratha', 'vegan'), isVerified: false };
 
 /** Runs generate() up to the AI call and returns what the AI would be given. */
 async function aiRequestFor(dietType: string) {
@@ -44,6 +48,8 @@ async function aiRequestFor(dietType: string) {
         { preferenceType: 'favorite', food: FOODS[0] },
         { preferenceType: 'favorite', food: FOODS[1] },
         { preferenceType: 'available', food: FOODS[2] },
+        { preferenceType: 'favorite', food: OWN_FOOD },
+        { preferenceType: 'available', food: OWN_FOOD },
       ]),
     },
     foodMaster: { findMany: jest.fn().mockResolvedValue(FOODS) },
@@ -81,5 +87,6 @@ describe('DietService food catalog', () => {
     const { prompt, allowed } = await aiRequestFor(dietType);
     expect(allowed).toEqual(expected);
     expect(prompt).toContain('- Favorite foods: Roti, Paneer\n');
+    expect(prompt).not.toContain('Sattu Paratha');
   });
 });
