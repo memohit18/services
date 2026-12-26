@@ -1,3 +1,4 @@
+import { calendarDay } from '../../../shared/utils/calendar-day';
 import { DietPlannerService } from './diet-planner.service';
 
 type Where = { OR?: Array<{ dietType: { in: string[] } | null }> };
@@ -186,7 +187,7 @@ const macros = (calories: number) => ({
 });
 
 /** The planner for three planned breakfast foods and the given meal logs. */
-async function dashboardWith(logs: object[]) {
+async function dashboardWith(logs: object[], date?: string) {
   const planned = (id: string) => ({
     id,
     dayNumber: 1,
@@ -230,7 +231,7 @@ async function dashboardWith(logs: object[]) {
     {} as never,
     { getForPlanner: jest.fn().mockResolvedValue(null) } as never,
   );
-  return service.getDashboard('u1');
+  return service.getDashboard('u1', date);
 }
 
 describe('DietPlannerService totals', () => {
@@ -280,5 +281,39 @@ describe('DietPlannerService totals', () => {
     expect(meals[0].status).toBe('skipped');
     expect(meals[0].macros.calories).toBe(900);
     expect(meals[0].description).toContain('milk');
+  });
+});
+
+describe('DietPlannerService coach message', () => {
+  const dayFromNow = (days: number) =>
+    new Date(calendarDay().getTime() + days * 864e5).toISOString().slice(0, 10);
+  const eaten = ['oats', 'milk', 'curd'].map((mealPlanItemId) => ({
+    mealPlanItemId,
+    status: 'completed',
+    consumedQuantity: 1,
+    replacementFood: null,
+  }));
+  const messageFor = async (logs: object[], date?: string) =>
+    (await dashboardWith(logs, date)).coachInsight.message;
+
+  it('counts the meals left when the day is today', async () => {
+    const expected = /^You have 1 meal remaining today\./;
+    expect(await messageFor([])).toMatch(expected);
+    expect(await messageFor([], dayFromNow(0))).toMatch(expected);
+  });
+
+  it('looks back on a past day', async () => {
+    expect(await messageFor([], dayFromNow(-1))).toBe(
+      "1 meal wasn't logged on this day.",
+    );
+    expect(await messageFor(eaten, dayFromNow(-1))).toBe(
+      'All planned meals were logged on this day.',
+    );
+  });
+
+  it('looks ahead to a future day', async () => {
+    expect(await messageFor([], dayFromNow(1))).toBe(
+      '1 meal is planned for this day.',
+    );
   });
 });

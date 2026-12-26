@@ -182,6 +182,7 @@ export class DietPlannerService {
     ]);
 
     const coachInsight = buildCoachInsight({
+      date,
       meals,
       proteinTarget,
       proteinConsumed,
@@ -601,6 +602,7 @@ function buildVitals(
 }
 
 function buildCoachInsight(input: {
+  date: Date;
   meals: ReturnType<typeof buildMealSlots>;
   proteinTarget: number;
   proteinConsumed: number;
@@ -608,6 +610,18 @@ function buildCoachInsight(input: {
   caloriesConsumed: number;
   proteinSide: string;
 }) {
+  const pending = input.meals.filter((m) => m.status === 'pending').length;
+  const today = calendarDay();
+  // The advice below is about what to eat next, so it only fits today.
+  if (input.date.getTime() !== today.getTime()) {
+    return {
+      status: 'ON_TRACK',
+      message: otherDayMessage(input.date < today, input.meals.length, pending),
+      actionable: false,
+      suggestedAction: null,
+    };
+  }
+
   const lunch = input.meals.find((m) => m.mealType === 'lunch');
   const proteinGap = input.proteinTarget - input.proteinConsumed;
 
@@ -629,7 +643,6 @@ function buildCoachInsight(input: {
     };
   }
 
-  const pending = input.meals.filter((m) => m.status === 'pending').length;
   if (pending > 0) {
     return {
       status: 'ACTIVE_ANALYSIS',
@@ -646,6 +659,15 @@ function buildCoachInsight(input: {
     actionable: false,
     suggestedAction: null,
   };
+}
+
+function otherDayMessage(isPast: boolean, planned: number, pending: number) {
+  if (planned === 0) return 'No meals are planned for this day.';
+  if (!isPast) {
+    return `${planned} meal${planned > 1 ? 's are' : ' is'} planned for this day.`;
+  }
+  if (pending === 0) return 'All planned meals were logged on this day.';
+  return `${pending} meal${pending > 1 ? "s weren't" : " wasn't"} logged on this day.`;
 }
 
 /** Older plans stored the AI's wording ("Fat Loss"), so normalise before lookup. */
