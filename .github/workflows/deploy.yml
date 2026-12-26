@@ -1,3 +1,6 @@
+# The four deploy workflows (services, auth-service, thinktank_desktop and
+# ai-management-tool) share one layout. Only the parts marked "This app" differ,
+# so copy a change to any other part into all four.
 name: Deploy services
 
 on:
@@ -11,7 +14,8 @@ on:
         default: auto
         options: [auto, api, worker, both]
 
-# Never run two deploys at once; a newer push waits for the running one.
+# Within this repository, a newer push waits for the running deploy. Deploys from
+# the other repositories wait too, through the lock in the deploy script.
 concurrency:
   group: deploy-production
   cancel-in-progress: false
@@ -21,15 +25,43 @@ permissions:
 
 jobs:
   deploy:
+    # The server always runs main, so a manual run from another branch is skipped.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    # Secrets can live in the "production" environment, which can be
+    timeout-minutes: 35
+    # Secrets live in the "production" environment, which can be
     # restricted to the main branch (Settings -> Environments).
     environment: production
     steps:
+      # Prints only whether each secret is set, never its value or length.
+      - name: Check secrets
+        id: secrets
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_SSH_FINGERPRINT: ${{ secrets.VPS_SSH_FINGERPRINT }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in VPS_HOST VPS_USER VPS_SSH_KEY VPS_SSH_PORT VPS_SSH_FINGERPRINT; do
+            value="${!name}"
+            if [ -z "${value//[[:space:]]/}" ]; then
+              echo "::error::Secret $name is empty in the production environment."
+              missing=1
+            else
+              echo "$name: set"
+            fi
+          done
+          [ -n "$SLACK_WEBHOOK_URL" ] || echo "::warning::SLACK_WEBHOOK_URL is empty, so nothing will be posted to Slack."
+          exit "$missing"
+
       - name: Slack — deploy started
-        continue-on-error: true
-        uses: slackapi/slack-github-action@v2.1.1
+        continue-on-error: true # a Slack problem must never fail a deploy
+        timeout-minutes: 2
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
         with:
           webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
           webhook-type: incoming-webhook
@@ -39,31 +71,58 @@ jobs:
               - type: section
                 text:
                   type: mrkdwn
-                  text: ":rocket: *services* deploy started\n*By:* ${{ github.actor }}\n*Commit:* `${{ github.sha }}`\n*Mode:* `${{ inputs.restart || 'auto' }}`\n*Run:* <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View Actions>"
+                  text: ":rocket: *services* deploy started\n*By:* ${{ github.actor }}\n*Commit:* <${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}|${{ github.sha }}>\n*Mode:* `${{ inputs.restart || 'auto' }}`\n*Run:* <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View Actions>"
 
       # GitHub sometimes can't reach the server for a moment. Retrying here, before
-      # the deploy, means the build and restarts never run twice.
-      - name: Wait for the server to answer
+      # the deploy, means the build and restarts never run twice. The deploy step
+      # checks the fingerprint again; checking it here first gives a clear error.
+      - name: Connect to the server and check its fingerprint
+        id: connect
         env:
           SSH_HOST: ${{ secrets.VPS_HOST }}
           SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          EXPECTED: ${{ secrets.VPS_SSH_FINGERPRINT }}
         run: |
+          set -euo pipefail
+          scan() { timeout 20 ssh-keyscan -T 10 -p "$SSH_PORT" "$@" "$SSH_HOST" 2>/dev/null || true; }
+          fingerprints() { ssh-keygen -lf - | awk '{print $2}'; }
+
           ATTEMPTS=6
+          KEYS=""
           for attempt in $(seq 1 "$ATTEMPTS"); do
-            # Connected only counts once the SSH server sends its greeting.
-            if timeout 15 bash -c 'exec 3<>"/dev/tcp/$SSH_HOST/${SSH_PORT:-22}" && read -r greeting <&3 && [[ "$greeting" == SSH-* ]]' 2>/dev/null; then
+            # The deploy step uses the server's ECDSA key when it has one.
+            KEYS=$(scan -t ecdsa)
+            [ -n "$KEYS" ] || KEYS=$(scan)
+            if [ -n "$KEYS" ]; then
               echo "Server answered on attempt $attempt."
-              exit 0
+              break
             fi
             echo "No answer on attempt $attempt of $ATTEMPTS."
             if [ "$attempt" -lt "$ATTEMPTS" ]; then sleep 10; fi
           done
-          echo "::error::Could not connect to the server after $ATTEMPTS attempts. Nothing was deployed."
+          if [ -z "$KEYS" ]; then
+            echo "::error::Could not connect to the server after $ATTEMPTS attempts. Nothing was deployed."
+            exit 1
+          fi
+
+          FOUND=$(fingerprints <<< "$KEYS")
+          if grep -qxF -- "$EXPECTED" <<< "$FOUND"; then
+            echo "The server's fingerprint matches."
+            exit 0
+          fi
+          OTHERS=$(scan | fingerprints || true)
+          if grep -qxF -- "$EXPECTED" <<< "$OTHERS"; then
+            echo "::error::VPS_SSH_FINGERPRINT is for another of the server's keys. It must be the ECDSA one. Nothing was deployed."
+          else
+            echo "::error::The server's fingerprint does not match VPS_SSH_FINGERPRINT. Either the server was moved or rebuilt, or this is not your server. Nothing was deployed."
+          fi
           exit 1
 
       - name: Deploy over SSH
-        uses: appleboy/ssh-action@v1.2.0
+        id: deploy
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17 # v1.2.0
         env:
+          DEPLOY_SHA: ${{ github.sha }}
           # "auto" on push; on a manual run, whatever was picked in the dropdown.
           RESTART_MODE: ${{ inputs.restart || 'auto' }}
         with:
@@ -72,51 +131,98 @@ jobs:
           key: ${{ secrets.VPS_SSH_KEY }}
           port: ${{ secrets.VPS_SSH_PORT }}
           fingerprint: ${{ secrets.VPS_SSH_FINGERPRINT }} # verifies it is really your server
-          envs: RESTART_MODE
-          command_timeout: 20m
+          envs: DEPLOY_SHA,RESTART_MODE
+          command_timeout: 25m
           script: |
             set -euo pipefail
 
+            # ---- Shared helpers ----
+            CURRENT_STEP="Starting"
+            step() { CURRENT_STEP="$*"; echo "==> $*"; }
+            on_exit() {
+              local code=$?
+              if [ "$code" -ne 0 ]; then
+                echo "::error::Deploy stopped during \"$CURRENT_STEP\" (exit code $code)."
+              fi
+            }
+            trap on_exit EXIT
+
+            # pm2 must not inherit the deploy lock (9), or its processes would hold it forever.
+            pm2() { command pm2 "$@" 9>&-; }
+
+            # wait_for_health NAME URL [TEXT]: retry for about a minute until URL answers
+            # without an error and, when TEXT is given, the answer contains it.
+            wait_for_health() {
+              local name=$1 url=$2 want=${3:-} body
+              for _ in $(seq 1 20); do
+                if body=$(curl --fail --silent --max-time 5 "$url") && [[ "$body" == *"$want"* ]]; then
+                  echo "$name is healthy."
+                  return 0
+                fi
+                sleep 3
+              done
+              echo "$name did not become healthy at $url"
+              return 1
+            }
+
+            # Fails when a process is down, or crashes and restarts while we watch.
+            check_stays_up() {
+              local name before after
+              before=$(for name in "$@"; do pm2 pid "$name" || true; done)
+              sleep 10
+              after=$(for name in "$@"; do pm2 pid "$name" || true; done)
+              if [ "$before" != "$after" ] || [ "$(grep -cE '^[1-9][0-9]*$' <<< "$after")" -lt "$#" ]; then
+                echo "Not staying up: $*. On the server, check: pm2 logs"
+                return 1
+              fi
+              echo "Staying up: $*"
+            }
+
             # Non-interactive SSH skips your shell profile; load nvm if Node came from it.
             export NVM_DIR="$HOME/.nvm"
-            [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
+            if [ -s "$NVM_DIR/nvm.sh" ]; then . "$NVM_DIR/nvm.sh"; fi
 
-            APP_DIR=/var/www/services/services
+            step "Waiting for any other deploy on this server"
+            mkdir -p "$HOME/.deploy-state"
+            exec 9> "$HOME/.deploy-state/deploy.lock"
+            flock -w 600 9
+            echo "Node $(node -v), npm $(npm -v)"
+
+            step "Updating the code to ${DEPLOY_SHA:0:7}"
+            cd /var/www/services/services
+            git checkout main
+            git fetch origin main
+            git merge --ff-only "$DEPLOY_SHA"
+            if [ "$(git rev-parse HEAD)" != "$DEPLOY_SHA" ]; then
+              echo "::warning::The server already has newer code than ${DEPLOY_SHA:0:7}. Deploying $(git rev-parse --short HEAD)."
+            fi
+
+            # ---- This app ----
+            step "Syncing db-schema to the commit this repo pins"
+            git submodule sync --recursive
+            git submodule update --init --recursive
+
             # Last commit that deployed successfully. Kept outside the repo so git
             # never sees it, and only written at the very end, so a failed deploy
             # is retried in full by the next one.
             STATE_FILE="$HOME/.deploy-state/services.sha"
-            mkdir -p "$(dirname "$STATE_FILE")"
-
-            cd "$APP_DIR"
-
-            echo "==> Pulling latest code"
-            git checkout main
-            git pull --ff-only origin main
-
-            echo "==> Syncing db-schema submodule to the commit this repo pins"
-            git submodule sync --recursive
-            git submodule update --init --recursive
-
             NEW_SHA=$(git rev-parse HEAD)
             LAST_SHA=$(cat "$STATE_FILE" 2>/dev/null || true)
 
-            RESTART_MODE="${RESTART_MODE:-auto}"
-            echo "==> Working out what to restart (mode: $RESTART_MODE)"
+            step "Working out what to restart (mode: $RESTART_MODE)"
+            if [ -n "$LAST_SHA" ] && git cat-file -e "$LAST_SHA^{commit}" 2>/dev/null; then
+              echo "Changes since last deploy ($LAST_SHA):"
+              git diff --name-only "$LAST_SHA" "$NEW_SHA" | sed 's/^/  /'
+              NEEDED=$(git diff --name-only "$LAST_SHA" "$NEW_SHA" | node scripts/deploy-targets.mjs)
+            else
+              echo "No record of a previous deploy, so both processes need a restart."
+              NEEDED="api worker"
+            fi
             case "$RESTART_MODE" in
               api)    TARGETS="api" ;;
               worker) TARGETS="worker" ;;
               both)   TARGETS="api worker" ;;
-              *)
-                if [ -n "$LAST_SHA" ] && git cat-file -e "$LAST_SHA^{commit}" 2>/dev/null; then
-                  echo "Changes since last deploy ($LAST_SHA):"
-                  git diff --name-only "$LAST_SHA" "$NEW_SHA" | sed 's/^/  /'
-                  TARGETS=$(git diff --name-only "$LAST_SHA" "$NEW_SHA" | node scripts/deploy-targets.mjs)
-                else
-                  echo "No record of a previous deploy; restarting everything."
-                  TARGETS="api worker"
-                fi
-                ;;
+              *)      TARGETS="$NEEDED" ;;
             esac
 
             # The worker must always exist, even when only the API changed.
@@ -129,54 +235,66 @@ jobs:
             TARGETS=$(echo $TARGETS) # trim spaces
 
             if [ -z "$TARGETS" ]; then
-              echo "==> Nothing that runs on the server changed. Skipping build and restarts."
               echo "$NEW_SHA" > "$STATE_FILE"
+              step "Deployed $(git rev-parse --short HEAD): nothing that runs on the server changed, so no build or restart"
               exit 0
             fi
-            echo "==> Will restart: $TARGETS"
+            echo "Will restart: $TARGETS"
 
-            echo "==> Installing dependencies"
+            step "Installing dependencies"
             npm install
 
-            echo "==> Applying Prisma migrations"
+            step "Applying Prisma migrations"
             npm run prisma:migrate:deploy
 
-            echo "==> Building"
+            step "Building"
             npm run build
 
+            RESTARTED=()
             if [[ " $TARGETS " == *" api "* ]]; then
-              echo "==> Restarting API"
+              step "Restarting API"
               pm2 restart services --update-env
+              RESTARTED+=(services)
             fi
-
             if [[ " $TARGETS " == *" worker "* ]]; then
-              echo "==> Restarting job-agent worker"
+              step "Restarting job-agent worker"
               if [ "$WORKER_RUNNING" = true ]; then
                 pm2 restart services-worker --update-env
               else
                 pm2 start npm --name services-worker -- run start:worker:prod
               fi
+              RESTARTED+=(services-worker)
             fi
-
             pm2 save
 
-            echo "==> Health checks"
-            sleep 10
-            curl --fail --silent --show-error http://localhost:3303/health
-            echo
+            step "Health checks"
+            wait_for_health "services" http://localhost:3303/health
+            check_stays_up "${RESTARTED[@]}"
             WORKER_PID=$(pm2 pid services-worker)
             if [ -z "$WORKER_PID" ] || [ "$WORKER_PID" = "0" ]; then
               echo "services-worker is not running. Check: pm2 logs services-worker"
               exit 1
             fi
 
-            echo "$NEW_SHA" > "$STATE_FILE"
-            echo "==> Deployed $(git rev-parse --short HEAD) (db-schema $(git -C db-schema rev-parse --short HEAD)); restarted: $TARGETS"
+            # A manual "api" or "worker" run can leave the other process on old code.
+            # Then keep the old record, so the next automatic deploy still restarts it.
+            SKIPPED=""
+            for target in $NEEDED; do
+              [[ " $TARGETS " == *" $target "* ]] || SKIPPED="$SKIPPED $target"
+            done
+            if [ -z "$SKIPPED" ]; then
+              echo "$NEW_SHA" > "$STATE_FILE"
+            else
+              echo "::warning::Still running older code:$SKIPPED. The next automatic deploy will restart it."
+            fi
+
+            step "Deployed $(git rev-parse --short HEAD) (db-schema $(git -C db-schema rev-parse --short HEAD)); restarted: $TARGETS"
 
       - name: Slack — deploy succeeded
         if: success()
-        continue-on-error: true
-        uses: slackapi/slack-github-action@v2.1.1
+        continue-on-error: true # a Slack problem must never fail a deploy
+        timeout-minutes: 2
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
         with:
           webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
           webhook-type: incoming-webhook
@@ -186,12 +304,13 @@ jobs:
               - type: section
                 text:
                   type: mrkdwn
-                  text: ":white_check_mark: *services* deploy succeeded\n*By:* ${{ github.actor }}\n*Commit:* `${{ github.sha }}`\n*Mode:* `${{ inputs.restart || 'auto' }}`\n*Run:* <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View Actions>"
+                  text: ":white_check_mark: *services* deploy succeeded\n*By:* ${{ github.actor }}\n*Commit:* <${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}|${{ github.sha }}>\n*Mode:* `${{ inputs.restart || 'auto' }}`\n*Run:* <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View Actions>"
 
       - name: Slack — deploy failed
-        if: failure()
-        continue-on-error: true
-        uses: slackapi/slack-github-action@v2.1.1
+        if: failure() || cancelled()
+        continue-on-error: true # a Slack problem must never fail a deploy
+        timeout-minutes: 2
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
         with:
           webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
           webhook-type: incoming-webhook
@@ -201,4 +320,4 @@ jobs:
               - type: section
                 text:
                   type: mrkdwn
-                  text: ":x: *services* deploy failed\n*By:* ${{ github.actor }}\n*Commit:* `${{ github.sha }}`\n*Mode:* `${{ inputs.restart || 'auto' }}`\n*Run:* <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View Actions>"
+                  text: ":x: *services* deploy failed\n*By:* ${{ github.actor }}\n*Commit:* <${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}|${{ github.sha }}>\n*Mode:* `${{ inputs.restart || 'auto' }}`\n*Stopped while:* ${{ steps.secrets.outcome != 'success' && 'checking secrets' || steps.connect.outcome != 'success' && 'connecting to the server' || steps.deploy.outcome != 'success' && 'deploying on the server' || 'after deploying' }}\n*Run:* <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View Actions>"
