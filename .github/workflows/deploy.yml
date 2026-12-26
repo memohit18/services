@@ -165,17 +165,47 @@ jobs:
               return 1
             }
 
-            # Fails when a process is down, or crashes and restarts while we watch.
-            check_stays_up() {
-              local name before after
-              before=$(for name in "$@"; do pm2 pid "$name" || true; done)
-              sleep 10
-              after=$(for name in "$@"; do pm2 pid "$name" || true; done)
-              if [ "$before" != "$after" ] || [ "$(grep -cE '^[1-9][0-9]*$' <<< "$after")" -lt "$#" ]; then
-                echo "Not staying up: $*. On the server, check: pm2 logs"
+            # Prints "name status restarts pid" for each process. pm2's full list also
+            # holds environment values, so nothing else from it may ever be printed.
+            pm2_state() {
+              pm2 jlist | node -e '
+                let raw = "";
+                process.stdin.on("data", (chunk) => (raw += chunk)).on("end", () => {
+                  let apps;
+                  try {
+                    apps = JSON.parse(raw.slice(raw.indexOf("[{")));
+                  } catch {
+                    console.error("Could not read the pm2 process list.");
+                    process.exit(1);
+                  }
+                  for (const name of process.argv.slice(1)) {
+                    const found = apps.filter((app) => app.name === name);
+                    if (found.length === 0) console.log(name, "missing", 0, 0);
+                    for (const app of found) {
+                      console.log(name, app.pm2_env.status, app.pm2_env.restart_time, app.pid);
+                    }
+                  }
+                });
+              ' "$@"
+            }
+
+            # Fails unless every process is online now and, 15 seconds later, is still
+            # online with the same restart count and process id.
+            check_stable() {
+              local before after
+              before=$(pm2_state "$@")
+              sleep 15
+              after=$(pm2_state "$@")
+              echo "pm2 (name, status, restarts, pid):"
+              echo "$after"
+              if awk '$2 != "online" { bad = 1 } END { exit !bad }' <<< "$after"; then
+                echo "Not every process is online. On the server, check: pm2 logs"
+                return 1
+              elif [ "$before" != "$after" ]; then
+                echo "A process restarted while being watched. Before:"
+                echo "$before"
                 return 1
               fi
-              echo "Staying up: $*"
             }
 
             # Non-interactive SSH skips your shell profile; load nvm if Node came from it.
@@ -188,13 +218,33 @@ jobs:
             flock -w 600 9
             echo "Node $(node -v), npm $(npm -v)"
 
-            step "Updating the code to ${DEPLOY_SHA:0:7}"
+            # Deploy exactly the commit that started this run, or change nothing.
+            step "Checking commit $DEPLOY_SHA against the server"
             cd /var/www/services/services
             git checkout main
             git fetch origin main
+            CURRENT_SHA=$(git rev-parse HEAD)
+            if ! git cat-file -e "$DEPLOY_SHA^{commit}" 2>/dev/null; then
+              echo "This commit is no longer on GitHub's main branch. Nothing was deployed."
+              exit 1
+            elif [ "$CURRENT_SHA" = "$DEPLOY_SHA" ]; then
+              echo "The server already has this commit. Deploying it again."
+            elif git merge-base --is-ancestor "$CURRENT_SHA" "$DEPLOY_SHA"; then
+              echo "Moving the server from $CURRENT_SHA to $DEPLOY_SHA."
+            elif git merge-base --is-ancestor "$DEPLOY_SHA" "$CURRENT_SHA"; then
+              echo "The server is already ahead, at $CURRENT_SHA. Nothing was deployed. To deploy the newest commit, start a new run from the Actions tab."
+              exit 1
+            else
+              echo "The server is at $CURRENT_SHA, which is not in this commit's history. Nothing was deployed."
+              exit 1
+            fi
+
+            step "Updating the code"
             git merge --ff-only "$DEPLOY_SHA"
-            if [ "$(git rev-parse HEAD)" != "$DEPLOY_SHA" ]; then
-              echo "::warning::The server already has newer code than ${DEPLOY_SHA:0:7}. Deploying $(git rev-parse --short HEAD)."
+            test "$(git rev-parse HEAD)" = "$DEPLOY_SHA"
+            EDITED=$(git diff --name-only --ignore-submodules HEAD)
+            if [ -n "$EDITED" ]; then
+              echo "::warning::These files were edited on the server and differ from the commit:" $EDITED
             fi
 
             # ---- This app ----
@@ -204,7 +254,8 @@ jobs:
 
             # Last commit that deployed successfully. Kept outside the repo so git
             # never sees it, and only written at the very end, so a failed deploy
-            # is retried in full by the next one.
+            # is retried in full by the next one. On a server without this file, the
+            # first deploy restarts both processes and then creates it.
             STATE_FILE="$HOME/.deploy-state/services.sha"
             NEW_SHA=$(git rev-parse HEAD)
             LAST_SHA=$(cat "$STATE_FILE" 2>/dev/null || true)
@@ -215,7 +266,7 @@ jobs:
               git diff --name-only "$LAST_SHA" "$NEW_SHA" | sed 's/^/  /'
               NEEDED=$(git diff --name-only "$LAST_SHA" "$NEW_SHA" | node scripts/deploy-targets.mjs)
             else
-              echo "No record of a previous deploy, so both processes need a restart."
+              echo "No usable record of a previous deploy, so both processes need a restart."
               NEEDED="api worker"
             fi
             case "$RESTART_MODE" in
@@ -240,6 +291,12 @@ jobs:
               exit 0
             fi
             echo "Will restart: $TARGETS"
+
+            # Stop before migrating if the API was never set up in pm2 on this server.
+            if [[ " $TARGETS " == *" api "* ]] && ! pm2 describe services > /dev/null 2>&1; then
+              echo "services is not in pm2, so it cannot be restarted. Start it once on the server first."
+              exit 1
+            fi
 
             step "Installing dependencies"
             npm install
@@ -269,9 +326,10 @@ jobs:
 
             step "Health checks"
             wait_for_health "services" http://localhost:3303/health
-            check_stays_up "${RESTARTED[@]}"
-            WORKER_PID=$(pm2 pid services-worker)
-            if [ -z "$WORKER_PID" ] || [ "$WORKER_PID" = "0" ]; then
+            check_stable "${RESTARTED[@]}"
+            # The worker must be running even when this deploy did not restart it.
+            WORKER_STATE=$(pm2_state services-worker)
+            if [[ "$WORKER_STATE" != "services-worker online "* ]]; then
               echo "services-worker is not running. Check: pm2 logs services-worker"
               exit 1
             fi
